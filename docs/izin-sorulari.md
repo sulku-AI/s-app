@@ -1,27 +1,43 @@
-# Yayınlamadan önce sorulacaklar
+# Google'a ve Anthropic'e sorular
 
-Taslaktır, gönderilmedi. Göndermeden önce oku; köşeli parantezleri doldur.
+Taslaktır, hiçbiri gönderilmedi.
 
-## Google (Antigravity ve Gemini)
-Yer: https://discuss.ai.google.dev/c/antigravity/64 (herkese açık forum; e-posta ya da hesap bilgisi yazma)
+## 1. Google, kişisel kullanım (şimdi)
+Google bu tür sorular için e-posta adresi vermiyor. Yer: https://discuss.ai.google.dev/c/antigravity/64 (herkese açık forum).
 
-**Title:** Open-source desktop client using `agy acp` and a Gemini app local MCP connector: is this allowed?
+**Title:** Is my personal Mac app okay to use with Antigravity and the Gemini app?
 
-I'm building an open-source macOS app for managing coding projects. I'd like to confirm that its design follows your terms before I publish it.
+Hi everyone,
 
-1. **Antigravity.** The app starts the user's own, unmodified `agy` binary through `agy acp`. Users sign in through Google's own flow. The app never reads, stores or forwards OAuth tokens. It shows the quota that `agy` reports. Some users may add more than one Google account that they own and pay for, each in its own `--gemini-dir`. Is this allowed, including the multiple accounts?
-2. **Gemini app.** The Gemini Mac app can add the app as a Local MCP server. The user writes every message in Gemini; the app never sends prompts to Gemini. Gemini can start a coding task in the app, then call a tool that waits up to 20 seconds at a time for the result. Is this an acceptable use of Local MCP? Is Local MCP on Mac supported in all countries?
-3. **Direct integration.** Is there, or will there be, a supported way for a third-party app to use a subscriber's Gemini app limits, as ACP does for Antigravity?
-4. **Names and logos.** May the app show the Gemini and Antigravity names and icons to label the user's accounts?
+I've been building a small Mac app for myself. I pay for both Google AI and Claude, and I got tired of juggling separate windows and terminals, so I wanted one place to run my coding projects. It's only on my own computer and nobody else uses it. I like using Gemini and I don't want to break a rule by accident and lose my account, so I'd rather ask first.
 
-## Anthropic (Claude)
+Here's what it does, and what I'm unsure about:
+
+1. **Antigravity.** My app starts the official `agy` program through `agy acp`, without changing it. I sign in through Google's own page, and the app never reads or stores my tokens. From the docs I think this is fine, but is it? I may also add a second Google account. Both are mine and I pay for both, and each would have its own `--gemini-dir`. Is that okay too?
+2. **Gemini app.** I'd like Gemini to act as my project lead. I add my app to the Gemini Mac app as a Local MCP server and write every message myself. My app never sends prompts to Gemini. Gemini can start a coding task in my app, then call a tool that waits up to 20 seconds at a time for the result. Is that an okay way to use Local MCP? And is Local MCP on Mac available in every country? I'm in Turkey.
+3. **Using my Gemini plan directly.** I saw the pilot that lets Google AI Ultra work in a few listed coding apps. Is there a way, now or planned, for a personal app like mine to use my Gemini app limits, the way ACP works for Antigravity?
+
+If any of this isn't allowed, just tell me and I'll change it. Thanks a lot for your time!
+
+## 2. Google, yayınlamadan önce eklenecekler
+I'm thinking about sharing the app as open source. Does anything in your answers change if other people use it with their own accounts? And may I show the Gemini and Antigravity names and icons, just to label which account is which?
+
+## 3. Anthropic, yayınlamadan önce
 Yer: https://www.anthropic.com/contact-sales
 
-**Subject:** Open-source app that runs the user's own Claude Code binary
+**Subject:** Can I share an open-source app that runs people's own Claude Code?
 
-I'm building an open-source macOS app that gives Claude Code a graphical interface. It starts the user's own installed, unmodified `claude` binary in stream-json mode. Users sign in through Claude Code itself with their own subscription. The app never collects, stores or forwards credentials, and requests do not pass through any server of mine.
+Hi,
 
-1. Your legal page says users may sign in to the unmodified Claude Code binary with their own subscription, and also that third-party developers may not offer Claude.ai login. Which applies to this app? Do I need approval before I publish it?
-2. The app can start sign-in for a second Claude account that the user owns, using a separate `CLAUDE_CONFIG_DIR`. Is that allowed?
-3. The app can run several Claude Code sessions in a project and pass their reports to a coordinating session. Is that allowed on a subscription?
-4. May I show the Claude name and icon to label the user's account, and say that the app "runs Claude Code"?
+I built a Mac app for myself that puts a friendlier face on Claude Code, and I'm thinking about sharing it as open source. Before I do, I'd like to make sure you're okay with how it works.
+
+The app starts the `claude` program that's already installed on the person's computer, unmodified, in stream-json mode. They sign in through Claude Code itself with their own subscription. The app never collects, stores or passes on their login, and nothing goes through a server of mine.
+
+I have four questions:
+
+1. Your legal page says people may sign in to the unmodified Claude Code binary with their own subscription. It also says third-party developers may not offer Claude.ai login. Which one applies to my app, and do I need your approval before I publish it?
+2. The app can start sign-in for a second Claude account that the same person owns, using a separate `CLAUDE_CONFIG_DIR`. Is that allowed?
+3. It can run several Claude Code sessions in one project and pass their reports to a session that coordinates them. Is that okay on a subscription?
+4. May I show the Claude name and icon to label the person's account, and say that the app "runs Claude Code"?
+
+If something needs to change, I'm happy to change it. Thank you!
