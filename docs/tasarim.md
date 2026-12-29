@@ -27,3 +27,12 @@ tool: `{toolId, name, title, input, output, status: running|done|error}`
 ## Koordinatör
 Her projede kalıcı bir koordinatör konuşması var. Küçük soruyu kendi yanıtlar, işi thread'lere böler. Araçları: `list_threads, start_thread, message_thread, read_thread, stop_thread, remember`. Thread bitince raporu koordinatöre düşer. Genel bakış: "Seni bekliyor", "Çalışıyor", "Bitti".
 Proje talimatı ve hafızası her yeni thread'e girer.
+
+## Görünüm (30 Aralık 2026)
+**İlke:** Aynı proje üzerinde saatlerce çalışılan, okuması rahat, ferah bir masaüstü ekranı. Terminal çağrışımı yok.
+- **Renk:** logodan gelir. Mürekkep lacivert `#1a2138`, eylem turuncu `#bf5430`, kabuk `#e8ecf5` / `#181b24`, sohbet `#fefdfb` / `#232733`.
+- **Hesap renkleri:** Claude `#d97757`, Gemini `#3d8afe`, Antigravity `#61b881` (uygulama simgelerinden), zeminde %16-20 karışım.
+- **Yazı:** arayüz Google Sans Flex, yanıtlar Source Serif 4, kod Google Sans Code. Sayılar hizalı.
+- **Düzen:** kabuk üstünde yüzen iki panel (konuşma, genel bakış). Üst çubuk kabukta durur.
+- **Dil:** araç adları yerine ne yapıldığı yazılır; ayrıntı tek tıkla açılır.
+- Tek süs: ana sayfadaki üç renkli ışık.

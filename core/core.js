@@ -50,7 +50,9 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   // Uygulama tur sürerken kapandıysa kilitli kalmasın
   for (const t of state.threads) if (t.status === 'running' || t.status === 'waiting') t.status = 'stopped'
   if (!state.accounts.length) state.accounts.push(
-    { id: 'claude', provider: 'claude', name: 'Claude', dir: null }, { id: 'agy', provider: 'agy', name: 'Gemini', dir: null })
+    { id: 'claude', provider: 'claude', name: 'Claude', dir: null }, { id: 'agy', provider: 'agy', name: 'Antigravity', dir: null })
+  // 0.1 bu üyeliği yanlışlıkla "Gemini" diye adlandırıyordu
+  for (const a of state.accounts) if (a.id === 'agy' && a.name === 'Gemini') a.name = 'Antigravity'
   store.save()
 
   // ---- ajan oturumu ----
@@ -80,7 +82,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     const o = { env, account: a, ...opts }
     if (a.provider === 'claude') return (open.claude || openClaude)(o)
     if (a.provider === 'agy') return (open.acp || openAcp)({ ...o, bin: 'agy', args: ['acp', ...acc.agyArgs(a)], modes: AGY_MODES })
-    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [a.api], share: 'disabled', autoupdate: false }) }
+    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [acc.API[a.api].id || a.api], share: 'disabled', autoupdate: false }) }
     e[acc.API[a.api].env] = decrypt(secrets()[a.id])
     return (open.acp || openAcp)({ ...o, env: e, bin: opencode, args: ['acp'], modes: { default: 'build', plan: 'plan' } })
   }

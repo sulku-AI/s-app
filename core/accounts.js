@@ -7,6 +7,8 @@ import { openAcp } from './agents/acp.js'
 
 const run = promisify(execFile)
 export const API = {
+  // Antigravity üyeliğinden ayrı kota. Gemini uygulamasının üyelik kotasını dışarıya açan resmî bir yol yok (30.12.2026)
+  gemini: { name: 'Gemini', env: 'GOOGLE_GENERATIVE_AI_API_KEY', id: 'google' },
   openrouter: { name: 'OpenRouter', env: 'OPENROUTER_API_KEY' },
   nvidia: { name: 'NVIDIA NIM', env: 'NVIDIA_API_KEY' },
   groq: { name: 'Groq', env: 'GROQ_API_KEY' },
@@ -92,7 +94,7 @@ export async function usage(a, env, key) {
     return JSON.parse(stdout).command.data.groups.flatMap(g => g.buckets.filter(b => b.remaining_fraction != null).map(b =>
       row(`${/gemini/i.test(g.name) ? 'Gemini' : 'Claude/GPT'} ${b.window === 'weekly' ? 'hafta' : '5 saat'}`, 100 * (1 - b.remaining_fraction), b.reset_time)))
   }
-  if (a.api !== 'openrouter') return [] // NIM ve Groq kalan kotayı veren bir uç sunmuyor
+  if (a.api !== 'openrouter') return [] // Gemini API, NIM ve Groq kalan kotayı veren bir uç sunmuyor
   const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } })
   if (!res.ok) throw new Error(`OpenRouter: ${res.status}`)
   const { data } = await res.json()

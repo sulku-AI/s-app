@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { AgentPicker } from './chat.jsx'
+import { Logo, brand } from './kit.jsx'
 
 export function Dialog({ title, onClose, wide, children }) {
   const ref = useRef()
-  useEffect(() => { ref.current.showModal() }, [])
-  return <dialog ref={ref} className={wide ? 'wide' : ''} onClose={onClose} aria-label={title}><div className="row"><h2 className="grow">{title}</h2><button className="icon" aria-label="Kapat" onClick={onClose}>✕</button></div>{children}</dialog>
+  useEffect(() => { ref.current.showModal(); (ref.current.querySelector('.field input') || ref.current).focus() }, [])
+  return <dialog ref={ref} tabIndex={-1} className={wide ? 'wide' : ''} onClose={onClose} aria-label={title}><div className="row"><h2 className="grow">{title}</h2><button className="icon" aria-label="Kapat" onClick={onClose}><X size={18} /></button></div>{children}</dialog>
 }
 const Field = ({ label, children }) => <label className="field"><span>{label}</span>{children}</label>
 const short = (p, home) => p?.replace(home, '~')
@@ -85,12 +87,13 @@ export function Settings({ app, onClose }) {
   }
   return <Dialog title="Ayarlar" wide onClose={onClose}>
     <h3>Hesaplar ve kullanım</h3>
-    {accounts.map(a => <div className="card" key={a.id}><div className="row"><input className="text grow plain" aria-label="Hesap adı" defaultValue={a.name} onBlur={e => e.target.value.trim() && e.target.value !== a.name && app.call('renameAccount', a.id, e.target.value.trim())} />
+    {accounts.map(a => <div className={'card ' + brand(a)} key={a.id}><div className="row"><Logo kind={brand(a)} size={20} /><input className="text grow plain" aria-label="Hesap adı" defaultValue={a.name} onBlur={e => e.target.value.trim() && e.target.value !== a.name && app.call('renameAccount', a.id, e.target.value.trim())} />
       <small>{a.email || { claude: 'Mac\'teki Claude girişi', agy: 'Mac\'teki Antigravity girişi', api: 'API anahtarı' }[a.provider]}</small>{a.dir && <button onClick={() => app.call('removeAccount', a.id)}>Kaldır</button>}</div><UsageRows u={usage[a.id]} /></div>)}
-    <form className="card" onSubmit={add}><div className="row wrap"><select aria-label="Hesap türü" value={kind} onChange={e => setKind(e.target.value)}><option value="">Hesap ekle…</option><option value="claude">Claude üyeliği</option><option value="agy">Gemini / Antigravity üyeliği</option>{Object.entries(apis).map(([k, x]) => <option key={k} value={k}>{x.name} (API)</option>)}</select>
-      {kind && <input className="text grow" placeholder="Görünen ad (ör. Gemini 2)" aria-label="Görünen ad" value={name} onChange={e => setName(e.target.value)} />}
+    <form className="card" onSubmit={add}><div className="row wrap"><select aria-label="Hesap türü" value={kind} onChange={e => setKind(e.target.value)}><option value="">Hesap ekle…</option><option value="claude">Claude üyeliği</option><option value="agy">Antigravity üyeliği (Google AI)</option>{Object.entries(apis).map(([k, x]) => <option key={k} value={k}>{x.name} (API anahtarı)</option>)}</select>
+      {kind && <input className="text grow" placeholder="Görünen ad (ör. Antigravity 2)" aria-label="Görünen ad" value={name} onChange={e => setName(e.target.value)} />}
       {api && <input className="text grow" type="password" autoComplete="off" placeholder="API anahtarı" aria-label="API anahtarı" value={key} onChange={e => setKey(e.target.value)} />}
       {kind && <button className="primary" disabled={busy || (api && !key.trim())}>{busy ? (api ? 'Ekleniyor…' : 'Tarayıcıda giriş bekleniyor…') : api ? 'Ekle' : 'Giriş yap'}</button>}</div>
+      {kind === 'gemini' && <p className="dim">Google AI Studio anahtarı kullanır ve Antigravity limitinden ayrıdır. Gemini uygulamasındaki üyelik limiti dışarıya açık olmadığı için burada kullanılamaz; anahtar ücretli olabilir.</p>}
       {kind && !api && <p className="dim">Tarayıcıda resmî giriş sayfası açılır. Ekleyeceğin hesabı orada seç.</p>}</form>
     <h3>Yedekleme</h3>
     <div className="card"><div className="row"><span className="grow">{settings.backupDir ? <>Her gün: <span className="path">{settings.backupDir.replace(home, '~')}</span>{settings.lastBackup && <small> · Son yedek {new Date(settings.lastBackup).toLocaleString('tr-TR')}</small>}</> : 'Kapalı. Yedekte projeler ve konuşmalar olur; girişler ve anahtarlar olmaz.'}</span>
@@ -98,6 +101,6 @@ export function Settings({ app, onClose }) {
         : <>{autoFolder && <button className="primary" onClick={() => app.call('setBackup', autoFolder)}>Google Drive'a yedekle</button>}<button onClick={async () => { const f = await window.s.pick('folder'); if (f) app.call('setBackup', f) }}>Klasör seç</button></>}</div></div>
     <h3>Skill'ler</h3>
     <div className="card"><div className="row"><span className="grow">{skills.length} skill. Eklentilerin ve MCP sunucuların kendi ayarlarından aynen çalışır.</span><button onClick={async () => { const f = await window.s.pick('folder'); if (f && await app.call('addSkill', f) !== false) { loadSkills(); app.toast('Skill eklendi.') } }}>Skill klasörü ekle</button></div>
-      <details><summary>Listele</summary>{skills.map(s => <div className="row" key={s.name} title={s.description}><span className="grow cut">{s.name}</span><small>{s.agents.map(x => x === 'agy' ? 'Gemini' : 'Claude').join(', ')}</small></div>)}</details></div>
+      <details><summary>Listele</summary>{skills.map(s => <div className="row" key={s.name} title={s.description}><span className="grow cut">{s.name}</span><small>{s.agents.map(x => x === 'agy' ? 'Antigravity' : 'Claude').join(', ')}</small></div>)}</details></div>
   </Dialog>
 }

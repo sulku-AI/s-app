@@ -23,7 +23,7 @@ let win, core
 function createWindow() {
   win = new BrowserWindow({
     width: 1320, height: 860, minWidth: 820, minHeight: 560, title: 'S', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#262624' : '#faf9f5',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#181b24' : '#e8ecf5',
     webPreferences: { preload: path.join(root, 'main/preload.cjs'), sandbox: true, contextIsolation: true },
   })
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' } })

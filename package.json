@@ -10,17 +10,22 @@
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",
+    "@fontsource-variable/google-sans-code": "^6.0.1",
+    "@fontsource-variable/google-sans-flex": "^6.0.1",
+    "@fontsource-variable/source-serif-4": "^6.0.2",
+    "dompurify": "^3.5.2",
     "electron": "^45.8.2",
     "esbuild": "^0.28.2",
-    "dompurify": "^3.5.2",
+    "highlight.js": "^11.13.0",
+    "lucide-react": "^1.96.0",
     "marked": "^18.4.5",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "scripts": {
-    "build": "esbuild ui/app.jsx --bundle --minify --jsx=automatic --outfile=ui/bundle.js",
+    "build": "esbuild ui/app.jsx --bundle --minify --jsx=automatic --loader:.woff2=file --asset-names=bundle-[name] --external:../assets/* --outfile=ui/bundle.js",
     "start": "npm run build && electron .",
-    "test": "node --test --test-force-exit --test-timeout=20000",
+    "test": "esbuild test/kit.test.jsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --outfile=test/bundle-kit.test.js --log-level=error && node --test --test-force-exit --test-timeout=20000 test/*.test.js",
     "package": "npm run build && electron-packager . S --platform=darwin --arch=arm64 --app-bundle-id=local.s.app --icon=assets/icon.icns --out=out --overwrite --no-asar --ignore='^/(docs|test|out)' && codesign --force --deep --sign - out/S-darwin-arm64/S.app"
   }
 }
