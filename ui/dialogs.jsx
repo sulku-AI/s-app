@@ -95,6 +95,12 @@ export function Settings({ app, onClose }) {
       {kind && <button className="primary" disabled={busy || (api && !key.trim())}>{busy ? (api ? 'Ekleniyor…' : 'Tarayıcıda giriş bekleniyor…') : api ? 'Ekle' : 'Giriş yap'}</button>}</div>
       {kind === 'gemini' && <p className="dim">Google AI Studio anahtarı kullanır ve Antigravity limitinden ayrıdır. Gemini uygulamasındaki üyelik limiti dışarıya açık olmadığı için burada kullanılamaz; anahtar ücretli olabilir.</p>}
       {kind && !api && <p className="dim">Tarayıcıda resmî giriş sayfası açılır. Ekleyeceğin hesabı orada seç.</p>}</form>
+    <h3>Gemini'yi koordinatör yap</h3>
+    <div className="card gemini"><div className="row"><Logo kind="gemini" size={20} /><span className="grow">{settings.gemini ? 'Bağlantı açık. Gemini projelerini görebilir ve thread başlatabilir.' : 'Gemini uygulamasında konuşursun, işi S\'teki thread\'ler yapar, rapor aynı sohbete gelir.'}</span>
+      <button className={settings.gemini ? '' : 'primary'} onClick={() => app.call('setGemini', !settings.gemini)}>{settings.gemini ? 'Kapat' : 'Bağlantıyı aç'}</button></div>
+      {settings.gemini && <><ol className="how"><li>Gemini uygulamasında Local MCP ekleme ekranını aç.</li><li>Ad olarak <b>S</b> yaz, Komut alanına aşağıdakini yapıştır, diğer alanları boş bırak.</li><li>Yeni bir sohbette <b>@S</b> ile başla ya da Task modunu kullan.</li></ol>
+        <div className="row"><code className="path grow">{app.state.geminiCommand}</code><button onClick={async () => { await navigator.clipboard.writeText(app.state.geminiCommand); app.toast('Komut kopyalandı.') }}>Kopyala</button></div>
+        <p className="dim">Gemini'nin başlattığı işler değişiklikten önce S'te senden izin ister. Gemini'nin okuduğu proje adları, talimatlar, hafıza ve raporlar Google'a gider.</p></>}</div>
     <h3>Yedekleme</h3>
     <div className="card"><div className="row"><span className="grow">{settings.backupDir ? <>Her gün: <span className="path">{settings.backupDir.replace(home, '~')}</span>{settings.lastBackup && <small> · Son yedek {new Date(settings.lastBackup).toLocaleString('tr-TR')}</small>}</> : 'Kapalı. Yedekte projeler ve konuşmalar olur; girişler ve anahtarlar olmaz.'}</span>
       {settings.backupDir ? <><button onClick={async () => await app.call('backupNow') && app.toast('Yedek alındı.')}>Şimdi yedekle</button><button onClick={() => app.call('setBackup', null)}>Kapat</button></>

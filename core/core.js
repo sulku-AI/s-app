@@ -12,6 +12,8 @@ import { listSkills, addSkill } from './skills.js'
 import { backup, driveFolder } from './backup.js'
 
 const AUTO_TURNS = 25 // kullanıcı yazmadan koordinatörün art arda en fazla kaç tur dönebileceği
+const GEMINI_THREADS = 5 // Gemini uygulamasının aynı anda çalıştırabileceği thread
+const GEMINI_WAITS = 30 // raporsuz art arda bekleme; her bekleme Gemini kotasından harcar
 const HANDOFF = 30_000
 const IDLE = 10 * 60_000
 const AGY_MODES = { default: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' }
@@ -28,7 +30,7 @@ const COORD = `Bu projenin koordinatörüsün. Kullanıcı seninle konuşur, iş
 const WORKER = `Bir projenin thread'isin: tek bir işi baştan sona yaparsın. Son mesajın rapor olarak koordinatöre gider; ne yaptığını, nasıl doğruladığını ve açık kalanları kısaca yaz.`
 
 export function createCore({ dataDir, home, env = process.env, node = process.execPath, nodeEnv = {}, opencode = 'opencode',
-  encrypt = null, decrypt = null, open = {} }) {
+  encrypt = null, decrypt = null, open = {}, waitMs = 20_000, noticeMs = 45_000 }) {
   const store = openStore(dataDir), { state } = store
   const bus = new EventEmitter()
   const live = new Map() // threadId -> { session, accountId }
@@ -43,12 +45,15 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const account = id => state.accounts.find(a => a.id === id) || fail('Hesap bulunamadı')
   function fail(m) { throw new Error(m) }
 
-  const snapshot = () => ({ ...state, home, dataDir, pending: Object.fromEntries(pending), models, usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
+  const snapshot = () => ({ ...state, home, dataDir, pending: Object.fromEntries(pending), models, geminiCommand: path.join(home, '.s', 'gemini-mcp'), usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
   const changed = () => { store.save(); bus.emit('event', { type: 'state', state: snapshot() }) }
   const add = (threadId, item) => { const it = store.append(threadId, item); bus.emit('event', { type: 'item', threadId, item: it }); return it }
 
   // Uygulama tur sürerken kapandıysa kilitli kalmasın
-  for (const t of state.threads) if (t.status === 'running' || t.status === 'waiting') t.status = 'stopped'
+  for (const t of state.threads) if (t.status === 'running' || t.status === 'waiting') {
+    t.status = 'stopped'
+    if (t.report === 'gemini') { delete t.report; const p = project(t.projectId); p.inbox = [...(p.inbox || []), { threadId: t.id, text: `[Thread raporu] "${t.title}" (${t.id}) S kapandığı için yarım kaldı.` }] }
+  }
   if (!state.accounts.length) state.accounts.push(
     { id: 'claude', provider: 'claude', name: 'Claude', dir: null }, { id: 'agy', provider: 'agy', name: 'Antigravity', dir: null })
   // 0.1 bu üyeliği yanlışlıkla "Gemini" diye adlandırıyordu
@@ -97,7 +102,9 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       const own = (/^(mcp__)?s_+(list_threads|start_thread|suggest_threads|message_thread|read_thread|stop_thread|remember)$/.test(e.tool)
         || (e.tool === 'call_mcp_tool' && e.input?.ServerName === 's')) && e.options.find(o => o.kind === 'allow_once')
       if (own) return live.get(t.id).session.answer(e.id, own.id)
-      pending.set(t.id, [...(pending.get(t.id) || []), e]); t.status = 'waiting'; return changed()
+      pending.set(t.id, [...(pending.get(t.id) || []), e]); t.status = 'waiting'
+      if (t.report === 'gemini') bus.emit('event', { type: 'notice', kind: 'permission', title: t.title })
+      return changed()
     }
     if (e.type === 'permissionGone') return clearPending(t, e.id)
     if (e.type === 'exit') {
@@ -126,10 +133,17 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     const items = store.items(t.id)
     t.seen = { ...t.seen, [t.accountId]: items.at(-1)?.id }
     if (t.report) {
+      const gemini = t.report === 'gemini'
       delete t.report
       const p = project(t.projectId), last = items.findLast(i => i.kind === 'assistant')?.text || '(yanıt yok)'
       const text = `[Thread raporu] "${t.title}" (${t.id}) ${stopped ? 'durduruldu' : error ? `hata verdi: ${error}` : 'bitti'}.\n\n${last.slice(-6000)}`
-      queue(thread(p.coordId), { kind: 'report', text, threadId: t.id })
+      if (gemini) {
+        // Gemini uygulaması dışarıdan uyandırılamaz: rapor kutuda bekler, wait_reports alır
+        const r = { threadId: t.id, text }
+        p.inbox = [...(p.inbox || []), r]
+        add(p.coordId, { kind: 'report', ...r })
+        setTimeout(() => { if (p.inbox.includes(r)) bus.emit('event', { type: 'notice', kind: 'report', title: t.title }) }, noticeMs).unref()
+      } else queue(thread(p.coordId), { kind: 'report', text, threadId: t.id })
     }
     changed()
     // Boşta kalan ajan süreci belleği tutmasın; sonraki mesaj oturumu sürdürür
@@ -219,17 +233,75 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   }
   const own = (p, id) => { const t = thread(id); return t.projectId === p.id && t.role === 'thread' ? t : fail('Bu projede böyle bir thread yok') }
 
+  // ---- Gemini uygulaması koordinatörken kullandığı araçlar ----
+  const waits = new Map() // projectId -> raporsuz art arda bekleme sayısı
+  const byGemini = (p, id) => { const t = own(p, id); return t.gemini ? t : fail('Yalnızca Gemini\'nin başlattığı thread\'lere yazılabilir') }
+  const working = p => state.threads.filter(t => t.projectId === p.id && t.report === 'gemini')
+  const gemini = {
+    list_projects: () => JSON.stringify(state.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, instructions: p.instructions, memory: p.memory }))),
+    list_threads: a => tools.list_threads(project(a.project_id)),
+    start_thread: a => {
+      const p = project(a.project_id)
+      if (!a.brief) fail('brief gerekli')
+      if (p.archived) fail('Bu proje arşivde')
+      if (state.threads.filter(t => t.report === 'gemini').length >= GEMINI_THREADS) fail(`Aynı anda en fazla ${GEMINI_THREADS} thread çalışabilir. Önce wait_reports ile bekle.`)
+      const t = newThread(p.id, { title: a.title, accountId: a.account, model: a.model, mode: 'default', gemini: true })
+      t.report = 'gemini'; waits.delete(p.id)
+      add(p.coordId, { kind: 'note', text: `Thread başladı: ${t.title}`, threadId: t.id })
+      queue(t, { kind: 'user', text: a.brief, from: 'gemini' })
+      return `Başladı. thread_id: ${t.id}. Raporu almak için wait_reports çağır.`
+    },
+    message_thread: a => {
+      const p = project(a.project_id), t = byGemini(p, a.thread_id)
+      if (!a.message) fail('message gerekli')
+      t.report = 'gemini'; waits.delete(p.id)
+      queue(t, { kind: 'user', text: a.message, from: 'gemini' })
+      return 'Gönderildi. Raporu almak için wait_reports çağır.'
+    },
+    read_thread: a => tools.read_thread(project(a.project_id), a),
+    stop_thread: a => { api.stop(byGemini(project(a.project_id), a.thread_id).id); return 'Durduruluyor.' },
+    async wait_reports(a, gone) {
+      const p = project(a.project_id), end = Date.now() + waitMs
+      while (!p.inbox?.length && working(p).length && Date.now() < end && !gone()) await new Promise(r => setTimeout(r, 100))
+      if (gone()) return '' // yanıt ulaşmayacak; rapor kutuda kalsın
+      const box = p.inbox || [], left = working(p)
+      const now = left.map(t => `- "${t.title}": ${t.status === 'waiting' ? 'kullanıcının S uygulamasında onay vermesini bekliyor' : 'çalışıyor'}`).join('\n')
+      if (box.length) { p.inbox = []; waits.delete(p.id); changed(); return box.map(r => r.text).join('\n\n---\n\n') + (left.length ? `\n\nSüren thread'ler:\n${now}\nOnlar için wait_reports'u yeniden çağır.` : '') }
+      if (!left.length) return 'Bekleyen rapor ve çalışan thread yok.'
+      const n = (waits.get(p.id) || 0) + 1
+      waits.set(p.id, n)
+      if (n < GEMINI_WAITS) return `Henüz bitmedi:\n${now}\nwait_reports'u hemen yeniden çağır. Onay bekleyen varsa kullanıcıya söyle.`
+      waits.delete(p.id)
+      return `Uzun sürüyor:\n${now}\nBeklemeyi bırak ve turunu bitir. Kullanıcıya, iş bitince S'in bildirim göndereceğini ve o zaman "raporları al" yazmasını söyle.`
+    },
+  }
+  const launcher = path.join(home, '.s', 'gemini-mcp') // boşluksuz yol: Gemini'nin Komut alanı için
+  function linkGemini() {
+    const q = s => `'${String(s).replaceAll("'", "'\\''")}'`
+    fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 })
+    fs.writeFileSync(launcher, `#!/bin/sh\n# S uygulaması yazar; Gemini uygulaması yerel MCP sunucusu olarak çalıştırır\n${Object.entries(nodeEnv).map(([k, v]) => `export ${k}=${q(v)}\n`).join('')}exec ${[node, path.join(import.meta.dirname, 'mcp-bridge.js'), path.join(dataDir, 's.sock'), 'gemini', 'gemini'].map(q).join(' ')}\n`, { mode: 0o700 })
+  }
+  if (state.settings.gemini) linkGemini()
+
   const sock = path.join(dataDir, 's.sock')
   fs.rmSync(sock, { force: true })
   const server = net.createServer({ allowHalfOpen: true }, c => {
-    let b = ''
+    let b = '', gone = false
     c.on('error', () => {})
-    c.on('data', d => {
+    c.on('end', () => { gone = true }) // yarı açık soket: karşı taraf gidince 'close' gelmez
+    c.on('data', async d => {
       b += d
       if (!b.includes('\n')) return
       let r
       try {
-        const m = JSON.parse(b), t = thread(m.threadId)
+        const m = JSON.parse(b)
+        if (m.threadId === 'gemini') {
+          if (!state.settings.gemini) fail('Gemini bağlantısı kapalı. S uygulamasında Ayarlar\'dan açılabilir.')
+          if (!Object.hasOwn(gemini, m.tool)) fail('Bu araç kullanılamaz')
+          const text = await gemini[m.tool](m.args || {}, () => gone)
+          return c.end(JSON.stringify({ ok: true, text }))
+        }
+        const t = thread(m.threadId)
         if (!Object.hasOwn(tools, m.tool) || (t.role !== 'coord' && m.tool !== 'remember')) fail('Bu araç kullanılamaz')
         r = { ok: true, text: tools[m.tool](project(t.projectId), m.args) }
       } catch (e) { r = { ok: false, text: e.message } }
@@ -368,6 +440,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     },
     skills: () => listSkills(home),
     addSkill: src => addSkill(home, src),
+    setGemini(on) { if (on) linkGemini(); state.settings.gemini = !!on; changed() },
     setBackup(dir) { state.settings.backupDir = dir; changed(); return dir && api.backupNow() },
     async backupNow() {
       const r = await backup(dataDir, state.settings.backupDir)

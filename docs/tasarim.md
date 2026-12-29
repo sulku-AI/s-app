@@ -36,3 +36,7 @@ Proje talimatı ve hafızası her yeni thread'e girer.
 - **Düzen:** kabuk üstünde yüzen iki panel (konuşma, genel bakış). Üst çubuk kabukta durur.
 - **Dil:** araç adları yerine ne yapıldığı yazılır; ayrıntı tek tıkla açılır.
 - Tek süs: ana sayfadaki üç renkli ışık.
+
+## Gemini uygulaması koordinatör (30 Aralık 2026)
+Gemini uygulaması S'i yerel MCP sunucusu olarak kullanır (`~/.s/gemini-mcp`, `mcp-bridge.js` gemini rolü). Kullanıcı Gemini'de yazar; S, Gemini'ye asla kendisi mesaj göndermez.
+Rapor `wait_reports` uzun beklemesiyle aynı sohbete gelir (20 sn, art arda en fazla 30). Alınmayan rapor bildirim olur. Varsayılan kapalı; işler her zaman "İzin iste" ile başlar; Gemini yalnızca kendi thread'lerine yazar.

@@ -49,7 +49,7 @@ const Steps = memo(({ items, busy }) => {
 
 const Item = memo(({ it, app, thread, last }) => {
   if (it.kind === 'user') return it.from
-    ? <div className="brief"><small><CornerDownRight size={14} />Koordinatörün verdiği görev</small><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
+    ? <div className="brief"><small><CornerDownRight size={14} />{it.from === 'gemini' ? 'Gemini\'nin verdiği görev' : 'Koordinatörün verdiği görev'}</small><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
     : <div className="user"><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
   if (it.kind === 'assistant') return <div className="assistant"><Clip text={it.text} render={t => <Markdown text={t} />} /></div>
   if (it.kind === 'report') {

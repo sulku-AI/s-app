@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -48,7 +48,13 @@ app.whenReady().then(() => {
     return r.canceled ? null : r.filePaths[0]
   }))
   ipcMain.handle('reveal', only(p => fs.existsSync(p) && shell.showItemInFolder(p)))
-  core.on(e => win?.webContents.send('event', e))
+  core.on(e => {
+    if (e.type !== 'notice') return win?.webContents.send('event', e)
+    const report = e.kind === 'report'
+    const n = new Notification({ title: e.title, body: report ? 'İş bitti. Gemini\'ye "raporları al" yaz.' : 'Devam etmek için S\'te onayını bekliyor.' })
+    n.on('click', () => { if (report) return shell.openPath('/Applications/Gemini.app'); if (!win) createWindow(); win.show() })
+    n.show()
+  })
   createWindow()
   core.resume()
   core.call('refreshUsage')
