@@ -1,1 +1,25 @@
-{"name":"s-app","productName":"S","version":"0.1.0","private":true,"type":"module","main":"main/main.cjs","dependencies":{"dompurify":"^3.5.2","marked":"^18.4.5","react":"^19.3.1","react-dom":"^19.3.1"},"devDependencies":{"@electron/packager":"^20.3.1","electron":"^45.8.2","esbuild":"^0.28.2"}}
+{
+  "name": "s-app",
+  "productName": "S",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "main/main.js",
+  "dependencies": {
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.5",
+    "opencode-ai": "^1.19.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.1",
+    "electron": "^45.8.2",
+    "esbuild": "^0.28.2"
+  },
+  "scripts": {
+    "build": "esbuild ui/app.jsx --bundle --minify --jsx=automatic --outfile=ui/bundle.js",
+    "start": "npm run build && electron .",
+    "test": "node --test --test-force-exit --test-timeout=20000"
+  }
+}

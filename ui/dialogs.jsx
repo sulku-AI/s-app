@@ -1,0 +1,103 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AgentPicker } from './chat.jsx'
+
+export function Dialog({ title, onClose, wide, children }) {
+  const ref = useRef()
+  useEffect(() => { ref.current.showModal() }, [])
+  return <dialog ref={ref} className={wide ? 'wide' : ''} onClose={onClose} aria-label={title}><div className="row"><h2 className="grow">{title}</h2><button className="icon" aria-label="Kapat" onClick={onClose}>✕</button></div>{children}</dialog>
+}
+const Field = ({ label, children }) => <label className="field"><span>{label}</span>{children}</label>
+const short = (p, home) => p?.replace(home, '~')
+const day = s => s ? new Date(s).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+
+function ProjectFields({ app, v, set }) {
+  return <>
+    <Field label="Ad"><input className="text" autoFocus value={v.name} onChange={e => set({ ...v, name: e.target.value })} /></Field>
+    <Field label="Klasör"><div className="row"><span className="grow path">{v.path ? short(v.path, app.state.home) : 'Seçilmedi'}</span><button type="button" onClick={async () => { const p = await window.s.pick('folder'); if (p) set({ ...v, path: p, name: v.name || p.split('/').pop() }) }}>Klasör seç</button></div></Field></>
+}
+const blank = app => ({ name: '', path: '', instructions: '', accountId: app.state.accounts[0].id, model: null })
+
+export function NewProject({ app, onClose }) {
+  const [v, set] = useState(() => blank(app)), [goal, setGoal] = useState('')
+  return <Dialog title="Yeni proje" onClose={onClose}><form onSubmit={async e => {
+    e.preventDefault()
+    const p = await app.call('createProject', v)
+    if (!p) return
+    if (goal.trim()) app.call('send', p.coordId, goal)
+    app.open(p.coordId); onClose()
+  }}>
+    <ProjectFields app={app} v={v} set={set} />
+    <Field label="Ne üzerinde çalışmak istiyorsun?"><textarea rows={3} value={goal} placeholder="Koordinatör bununla başlar" onChange={e => setGoal(e.target.value)} /></Field>
+    <Field label="Proje talimatı (her thread görür)"><textarea rows={2} value={v.instructions} onChange={e => set({ ...v, instructions: e.target.value })} /></Field>
+    <Field label="Koordinatör"><div className="row"><AgentPicker app={app} value={v} onChange={x => set({ ...v, ...x })} /></div></Field>
+    <div className="row end"><button type="button" onClick={onClose}>Vazgeç</button><button className="primary" disabled={!v.name.trim() || !v.path}>Oluştur</button></div></form></Dialog>
+}
+
+const SRC = { 'claude-code': 'Claude Code', 'claude-web': 'Claude', antigravity: 'Antigravity', gemini: 'Gemini' }
+export function Import({ app, onClose, projectId }) {
+  const [list, setList] = useState(null), [sel, setSel] = useState(new Set()), [q, setQ] = useState(''), [src, setSrc] = useState(''), [busy, setBusy] = useState(false)
+  const [target, setTarget] = useState(projectId || app.projects[0]?.id || 'new'), [v, set] = useState(() => blank(app))
+  const load = () => app.call('importList').then(l => setList(l || []))
+  useEffect(() => { load() }, [])
+  const groups = useMemo(() => {
+    const f = q.toLocaleLowerCase('tr'), m = new Map()
+    for (const c of list || []) if ((!src || c.source === src) && (!f || `${c.title} ${c.project}`.toLocaleLowerCase('tr').includes(f))) m.set(c.project, [...(m.get(c.project) || []), c])
+    return [...m].sort((a, b) => (a[0] === 'genel') - (b[0] === 'genel') || a[0].localeCompare(b[0], 'tr'))
+  }, [list, q, src])
+  const toggle = (ids, on) => setSel(s => { const n = new Set(s); for (const i of ids) on ? n.add(i) : n.delete(i); return n })
+  const go = async () => {
+    setBusy(true)
+    const p = target === 'new' ? await app.call('createProject', v) : { id: target, coordId: app.projects.find(p => p.id === target).coordId }
+    const n = p && await app.call('importTake', [...sel], p.id)
+    setBusy(false)
+    if (typeof n === 'number') { app.toast(`${n} sohbet taşındı.`); app.open(p.coordId); onClose() }
+  }
+  return <Dialog title="Sohbet taşı" wide onClose={onClose}>
+    <p className="dim">Seçtiklerin projeye thread olarak kopyalanır. Asılları yerinde kalır.</p>
+    <div className="row"><input className="text grow" type="search" placeholder="Ara" aria-label="Ara" value={q} onChange={e => setQ(e.target.value)} />
+      <select aria-label="Kaynak" value={src} onChange={e => setSrc(e.target.value)}><option value="">Tüm kaynaklar</option>{Object.entries(SRC).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+      <button onClick={async () => { const f = await window.s.pick('archive'); if (f) { setList(null); await app.call('addArchive', f); load() } }}>Dışa aktarma ekle</button></div>
+    <div className="list">{!list ? <p className="dim">Sohbetler okunuyor…</p> : !groups.length ? <p className="dim">Sohbet bulunamadı.</p> : groups.map(([g, cs]) => <section key={g}>
+      <label className="row head"><input type="checkbox" checked={cs.every(c => sel.has(c.id))} onChange={e => toggle(cs.map(c => c.id), e.target.checked)} /><b className="grow">{g}</b><small>{cs.length}</small></label>
+      {cs.map(c => <label className="row" key={c.id}><input type="checkbox" checked={sel.has(c.id)} onChange={e => toggle([c.id], e.target.checked)} /><span className="grow cut">{c.title}</span><small>{SRC[c.source]} · {c.count} mesaj · {day(c.end)}</small></label>)}</section>)}</div>
+    <Field label="Hedef proje"><select value={target} onChange={e => setTarget(e.target.value)}>{app.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}<option value="new">Yeni proje…</option></select></Field>
+    {target === 'new' && <ProjectFields app={app} v={v} set={set} />}
+    <div className="row end"><button onClick={onClose}>Vazgeç</button><button className="primary" disabled={busy || !sel.size || (target === 'new' && (!v.name.trim() || !v.path))} onClick={go}>{busy ? 'Taşınıyor…' : `${sel.size} sohbeti taşı`}</button></div></Dialog>
+}
+
+export function UsageRows({ u }) {
+  if (!u) return <small className="dim">Okunuyor…</small>
+  return <>{u.error && <small className="err">Okunamadı: {u.error}</small>}{u.rows?.length === 0 && <small className="dim">Bu sağlayıcı kalan limiti bildirmiyor.</small>}
+    {u.rows?.map(r => <div className="usage" key={r.label}><span>{r.label}</span>{r.used != null && <><progress max={100} value={r.used} aria-label={r.label} className={r.used >= 90 ? 'hot' : ''} /><small title={r.reset && `Yenilenme: ${new Date(r.reset).toLocaleString('tr-TR')}`}>%{r.used}</small></>}</div>)}</>
+}
+
+export function Settings({ app, onClose }) {
+  const { accounts, settings, usage, apis, autoFolder, home } = app.state
+  const [kind, setKind] = useState(''), [name, setName] = useState(''), [key, setKey] = useState(''), [busy, setBusy] = useState(false), [skills, setSkills] = useState([])
+  const loadSkills = () => app.call('skills').then(s => setSkills(s || []))
+  useEffect(() => { app.call('refreshUsage'); loadSkills() }, [])
+  const api = apis[kind]
+  const add = async e => {
+    e.preventDefault(); setBusy(true)
+    const a = await app.call('addAccount', api ? { provider: 'api', api: kind, name, key } : { provider: kind, name })
+    setBusy(false)
+    if (a) { setKind(''); setName(''); setKey(''); app.toast(`${a.name} eklendi.`) }
+  }
+  return <Dialog title="Ayarlar" wide onClose={onClose}>
+    <h3>Hesaplar ve kullanım</h3>
+    {accounts.map(a => <div className="card" key={a.id}><div className="row"><input className="text grow plain" aria-label="Hesap adı" defaultValue={a.name} onBlur={e => e.target.value.trim() && e.target.value !== a.name && app.call('renameAccount', a.id, e.target.value.trim())} />
+      <small>{a.email || { claude: 'Mac\'teki Claude girişi', agy: 'Mac\'teki Antigravity girişi', api: 'API anahtarı' }[a.provider]}</small>{a.dir && <button onClick={() => app.call('removeAccount', a.id)}>Kaldır</button>}</div><UsageRows u={usage[a.id]} /></div>)}
+    <form className="card" onSubmit={add}><div className="row wrap"><select aria-label="Hesap türü" value={kind} onChange={e => setKind(e.target.value)}><option value="">Hesap ekle…</option><option value="claude">Claude üyeliği</option><option value="agy">Gemini / Antigravity üyeliği</option>{Object.entries(apis).map(([k, x]) => <option key={k} value={k}>{x.name} (API)</option>)}</select>
+      {kind && <input className="text grow" placeholder="Görünen ad (ör. Gemini 2)" aria-label="Görünen ad" value={name} onChange={e => setName(e.target.value)} />}
+      {api && <input className="text grow" type="password" autoComplete="off" placeholder="API anahtarı" aria-label="API anahtarı" value={key} onChange={e => setKey(e.target.value)} />}
+      {kind && <button className="primary" disabled={busy || (api && !key.trim())}>{busy ? (api ? 'Ekleniyor…' : 'Tarayıcıda giriş bekleniyor…') : api ? 'Ekle' : 'Giriş yap'}</button>}</div>
+      {kind && !api && <p className="dim">Tarayıcıda resmî giriş sayfası açılır. Ekleyeceğin hesabı orada seç.</p>}</form>
+    <h3>Yedekleme</h3>
+    <div className="card"><div className="row"><span className="grow">{settings.backupDir ? <>Her gün: <span className="path">{settings.backupDir.replace(home, '~')}</span>{settings.lastBackup && <small> · Son yedek {new Date(settings.lastBackup).toLocaleString('tr-TR')}</small>}</> : 'Kapalı. Yedekte projeler ve konuşmalar olur; girişler ve anahtarlar olmaz.'}</span>
+      {settings.backupDir ? <><button onClick={async () => await app.call('backupNow') && app.toast('Yedek alındı.')}>Şimdi yedekle</button><button onClick={() => app.call('setBackup', null)}>Kapat</button></>
+        : <>{autoFolder && <button className="primary" onClick={() => app.call('setBackup', autoFolder)}>Google Drive'a yedekle</button>}<button onClick={async () => { const f = await window.s.pick('folder'); if (f) app.call('setBackup', f) }}>Klasör seç</button></>}</div></div>
+    <h3>Skill'ler</h3>
+    <div className="card"><div className="row"><span className="grow">{skills.length} skill. Eklentilerin ve MCP sunucuların kendi ayarlarından aynen çalışır.</span><button onClick={async () => { const f = await window.s.pick('folder'); if (f && await app.call('addSkill', f) !== false) { loadSkills(); app.toast('Skill eklendi.') } }}>Skill klasörü ekle</button></div>
+      <details><summary>Listele</summary>{skills.map(s => <div className="row" key={s.name} title={s.description}><span className="grow cut">{s.name}</span><small>{s.agents.map(x => x === 'agy' ? 'Gemini' : 'Claude').join(', ')}</small></div>)}</details></div>
+  </Dialog>
+}
