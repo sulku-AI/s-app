@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Chat, Dot } from './chat.jsx'
+import { Limits } from './limits.jsx'
 import { Import, NewProject, Settings, UsageRows } from './dialogs.jsx'
 
 function App() {
@@ -25,6 +26,13 @@ function App() {
   }, [])
   const thread = state?.threads.find(t => t.id === cur && !t.archived)
   useEffect(() => { if (cur) { localStorage.cur = cur; if (thread) call('items', cur).then(l => l && setItems(m => ({ ...m, [cur]: l }))) } }, [cur, !!thread])
+  // Uygulamaya dönünce 5 dakikadan eski limitleri tazele
+  const usage = useRef(); usage.current = state?.usage
+  useEffect(() => {
+    let last = Date.now()
+    const f = () => { if (Date.now() - Math.max(last, ...Object.values(usage.current || {}).map(u => u.at || 0)) > 300_000) { last = Date.now(); call('refreshUsage') } }
+    addEventListener('focus', f); return () => removeEventListener('focus', f)
+  }, [])
   // Açık olan thread okunmuş sayılır
   useEffect(() => { if (thread?.unread && document.hasFocus()) call('items', cur) }, [thread?.unread])
 
@@ -46,7 +54,8 @@ function App() {
       <details className="foot" open><summary>Kullanım</summary>{state.accounts.map(a => <div key={a.id}><b>{a.name}</b><UsageRows u={state.usage[a.id]} /></div>)}</details></nav>
     <main>{!project ? <><div className="drag" /><div className="empty big"><img src="../assets/icon.svg" alt="" width="84" /><h1>{projects.length ? 'Bir proje seç' : 'İlk projeni oluştur'}</h1>
       <p>Koordinatörle konuş, işi thread'ler yapsın.</p><div className="row"><button className="primary" onClick={() => setDialog('new')}>Yeni proje</button><button onClick={() => setDialog('import')}>Sohbet taşı</button></div></div></> : <>
-      <header className="drag"><div className="grow cut">{coord ? <b>{project.name}</b> : <><button className="link" onClick={() => setCur(project.coordId)}>{project.name}</button> / <b>{thread.title}</b></>}</div>
+      <header className="drag"><div className="grow cut title">{coord ? <b>{project.name}</b> : <><button className="link" onClick={() => setCur(project.coordId)}>{project.name}</button> / <b>{thread.title}</b></>}</div>
+        <Limits app={app} />
         {!coord && <button onClick={() => { call('updateThread', thread.id, { archived: true }); setCur(project.coordId) }}>Arşivle</button>}
         <button aria-pressed={pane} onClick={() => setPane(!pane)}>Genel bakış</button></header>
       <div className="body"><Chat key={thread.id} app={app} thread={thread} items={items[cur]} live={live[cur]} hint={coord ? 'Koordinatöre yaz' : 'Bu thread\'e yaz'} empty={coord ? <><h1>{project.name}</h1><p>Ne yapmak istediğini yaz. Koordinatör işi thread'lere böler ve sonuçları sana getirir.</p></> : 'Bu thread boş. İlk mesajını yaz.'} />
