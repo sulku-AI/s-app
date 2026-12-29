@@ -26,6 +26,6 @@
     "build": "esbuild ui/app.jsx --bundle --minify --jsx=automatic --loader:.woff2=file --asset-names=bundle-[name] --external:../assets/* --outfile=ui/bundle.js",
     "start": "npm run build && electron .",
     "test": "esbuild test/kit.test.jsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --outfile=test/bundle-kit.test.js --log-level=error && node --test --test-force-exit --test-timeout=20000 test/*.test.js",
-    "package": "npm run build && electron-packager . S --platform=darwin --arch=arm64 --app-bundle-id=local.s.app --icon=assets/icon.icns --out=out --overwrite --no-asar --ignore='^/(docs|test|out)' && codesign --force --deep --sign - out/S-darwin-arm64/S.app"
+    "package": "npm run build && electron-packager . S --platform=darwin --arch=arm64 --app-bundle-id=local.s.app --icon=assets/icon.icns --out=out --overwrite --no-asar --ignore='^/(docs|test|out|scripts)' && scripts/imzala.sh out/S-darwin-arm64/S.app"
   }
 }

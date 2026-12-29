@@ -36,7 +36,8 @@ app.whenReady().then(() => {
   core = createCore({
     dataDir: app.getPath('userData'), home, env: { ...process.env, PATH: shellPath() },
     nodeEnv: { ELECTRON_RUN_AS_NODE: '1' }, opencode: path.join(root, 'node_modules/opencode-ai/bin/opencode.exe'),
-    encrypt: safeStorage.isEncryptionAvailable() ? s => safeStorage.encryptString(s).toString('base64') : null,
+    // Anahtar zincirine yalnızca API anahtarı eklenince ya da okununca dokunulur
+    encrypt: s => { if (!safeStorage.isEncryptionAvailable()) throw new Error('Anahtar zinciri kullanılamıyor'); return safeStorage.encryptString(s).toString('base64') },
     decrypt: s => safeStorage.decryptString(Buffer.from(s, 'base64')),
   })
   const only = f => (e, ...a) => { if (e.senderFrame?.url.split('#')[0] !== page) throw new Error('Yetkisiz'); return f(...a) }
