@@ -43,7 +43,7 @@ function App() {
       <div className="tree">{projects.map(p => { const c = state.threads.find(t => t.id === p.coordId); return <div key={p.id}>
         <button className={'proj' + (cur === p.coordId ? ' on' : '')} onClick={() => setCur(p.coordId)}><span className="cut grow">{p.name}</span><Dot t={c} /></button>
         {(project?.id === p.id ? kids(p) : kids(p).filter(t => t.status === 'waiting' || t.status === 'running' || t.unread)).slice(0, 40).map(t => <button key={t.id} className={'thr' + (cur === t.id ? ' on' : '')} onClick={() => setCur(t.id)}><span className="cut grow">{t.title}</span><Dot t={t} /></button>)}</div> })}</div>
-      <details className="foot"><summary>Kullanım</summary>{state.accounts.map(a => <div key={a.id}><b>{a.name}</b><UsageRows u={state.usage[a.id]} /></div>)}</details></nav>
+      <details className="foot" open><summary>Kullanım</summary>{state.accounts.map(a => <div key={a.id}><b>{a.name}</b><UsageRows u={state.usage[a.id]} /></div>)}</details></nav>
     <main>{!project ? <><div className="drag" /><div className="empty big"><img src="../assets/icon.svg" alt="" width="84" /><h1>{projects.length ? 'Bir proje seç' : 'İlk projeni oluştur'}</h1>
       <p>Koordinatörle konuş, işi thread'ler yapsın.</p><div className="row"><button className="primary" onClick={() => setDialog('new')}>Yeni proje</button><button onClick={() => setDialog('import')}>Sohbet taşı</button></div></div></> : <>
       <header className="drag"><div className="grow cut">{coord ? <b>{project.name}</b> : <><button className="link" onClick={() => setCur(project.coordId)}>{project.name}</button> / <b>{thread.title}</b></>}</div>

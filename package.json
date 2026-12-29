@@ -6,20 +6,21 @@
   "type": "module",
   "main": "main/main.js",
   "dependencies": {
-    "dompurify": "^3.5.2",
-    "marked": "^18.4.5",
-    "opencode-ai": "^1.19.6",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "opencode-ai": "^1.19.6"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.1",
     "electron": "^45.8.2",
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "dompurify": "^3.5.2",
+    "marked": "^18.4.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "scripts": {
     "build": "esbuild ui/app.jsx --bundle --minify --jsx=automatic --outfile=ui/bundle.js",
     "start": "npm run build && electron .",
-    "test": "node --test --test-force-exit --test-timeout=20000"
+    "test": "node --test --test-force-exit --test-timeout=20000",
+    "package": "npm run build && electron-packager . S --platform=darwin --arch=arm64 --app-bundle-id=local.s.app --icon=assets/icon.icns --out=out --overwrite --no-asar --ignore='^/(docs|test|out)' && codesign --force --deep --sign - out/S-darwin-arm64/S.app"
   }
 }

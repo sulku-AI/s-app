@@ -3,6 +3,7 @@ import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { claudeEnv, openClaude } from './agents/claude.js'
+import { openAcp } from './agents/acp.js'
 
 const run = promisify(execFile)
 export const API = {
@@ -19,8 +20,9 @@ export async function identity(a, env) {
     return s.loggedIn ? { email: s.email || '', plan: s.subscriptionType || '' } : null
   }
   // agy, ayrı klasörde giriş yoksa sessizce ana hesaba döner; girişin gerçekten o klasörde olduğunu ara
-  if (a.dir && !fs.readdirSync(a.dir, { recursive: true }).some(f => /oauth.*token|oauth_creds/.test(path.basename(f)))) return null
-  const { stdout } = await run('agy', [...agyArgs(a).map(x => x.replace('--gemini-dir', '--gemini_dir')), 'login', '--status'], { env }).catch(() => ({ stdout: '' }))
+  // `agy login --status` klasörü dikkate almıyor, ek hesabın adresi bu yüzden bilinmez
+  if (a.dir) return fs.readdirSync(a.dir, { recursive: true }).some(f => /oauth.*token|oauth_creds/.test(path.basename(f))) ? { email: '', plan: '' } : null
+  const { stdout } = await run('agy', ['login', '--status'], { env }).catch(() => ({ stdout: '' }))
   const m = stdout.match(/Signed in as (\S+)/)
   return m && { email: m[1], plan: '' }
 }
@@ -41,13 +43,37 @@ export function login(a, env, signal) {
 
 // Yeni Claude hesabı da kişisel skill ve talimatları görsün
 export function linkUserSetup(a, home) {
-  const [from, names] = a.provider === 'claude' ? ['.claude', ['skills', 'agents', 'commands', 'CLAUDE.md']] : ['.gemini', ['GEMINI.md', 'config/skills']]
+  const [from, names] = a.provider === 'claude' ? ['.claude', ['skills', 'agents', 'commands', 'CLAUDE.md']] : ['.gemini', ['GEMINI.md', 'config/skills', 'config/plugins', 'config/mcp_config.json']]
   for (const n of names) {
     const src = path.join(home, from, n), dst = path.join(a.dir, n)
     if (!fs.existsSync(src) || fs.existsSync(dst)) continue
     fs.mkdirSync(path.dirname(dst), { recursive: true })
     fs.symlinkSync(src, dst)
   }
+}
+
+// `agy usage` yalnızca ana hesabı okur; ek hesabın kotası kendi bağlantısından /usage ile gelir (model çağrılmaz)
+function agySlashUsage(a, env) {
+  return new Promise((resolve, reject) => {
+    let text = ''
+    const done = (f, v) => { clearTimeout(timer); s.close(); f(v) }
+    const timer = setTimeout(() => done(reject, new Error('Zaman aşımı')), 30_000)
+    const s = openAcp({ bin: 'agy', args: ['acp', ...agyArgs(a)], env, cwd: a.dir, onEvent: e => {
+      if (e.type === 'item') text += e.item.text
+      if (e.type === 'turnEnd') e.error ? done(reject, new Error(e.error)) : done(resolve, text)
+      if (e.type === 'exit') done(reject, new Error(e.error || 'Ajan kapandı'))
+    } })
+    s.send('/usage')
+  })
+}
+
+export function parseUsage(text) {
+  let group = ''
+  return text.split('\n').flatMap(l => {
+    const g = l.match(/^- \*\*(.+)\*\*/), m = l.match(/(Weekly|Five Hour) Limit Remaining: (\d+)%(?: \(resets (\S+ \S+) ([+-]\d\d))?/)
+    if (g) group = /gemini/i.test(g[1]) ? 'Gemini' : 'Claude/GPT'
+    return m ? [row(`${group} ${m[1] === 'Weekly' ? 'hafta' : '5 saat'}`, 100 - m[2], m[3] && new Date(`${m[3].replace(' ', 'T')}:00${m[4]}:00`).toISOString())] : []
+  })
 }
 
 const row = (label, used, reset) => ({ label, used: Math.round(used), reset })
@@ -60,8 +86,9 @@ export async function usage(a, env, key) {
         .filter(([k]) => r?.[k]).map(([k, l]) => row(l, r[k].utilization, r[k].resets_at))
     } finally { s.close() }
   }
+  if (a.provider === 'agy' && a.dir) return parseUsage(await agySlashUsage(a, env))
   if (a.provider === 'agy') {
-    const { stdout } = await run('agy', [...agyArgs(a).map(x => x.replace('--gemini-dir', '--gemini_dir')), 'usage', '--json'], { env, timeout: 30_000 })
+    const { stdout } = await run('agy', ['usage', '--json'], { env, timeout: 30_000 })
     return JSON.parse(stdout).command.data.groups.flatMap(g => g.buckets.filter(b => b.remaining_fraction != null).map(b =>
       row(`${/gemini/i.test(g.name) ? 'Gemini' : 'Claude/GPT'} ${b.window === 'weekly' ? 'hafta' : '5 saat'}`, 100 * (1 - b.remaining_fraction), b.reset_time)))
   }

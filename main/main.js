@@ -35,7 +35,7 @@ function createWindow() {
 app.whenReady().then(() => {
   core = createCore({
     dataDir: app.getPath('userData'), home, env: { ...process.env, PATH: shellPath() },
-    nodeEnv: { ELECTRON_RUN_AS_NODE: '1' }, opencode: path.join(root, 'node_modules/.bin/opencode'),
+    nodeEnv: { ELECTRON_RUN_AS_NODE: '1' }, opencode: path.join(root, 'node_modules/opencode-ai/bin/opencode.exe'),
     encrypt: safeStorage.isEncryptionAvailable() ? s => safeStorage.encryptString(s).toString('base64') : null,
     decrypt: s => safeStorage.decryptString(Buffer.from(s, 'base64')),
   })

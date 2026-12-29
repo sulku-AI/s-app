@@ -40,7 +40,7 @@ const Item = memo(({ it, app, thread, last }) => {
   return null
 }, (a, b) => a.it === b.it && a.last === b.last && a.thread.accountId === b.thread.accountId && (a.it.kind !== 'note' || a.app.state === b.app.state))
 
-const Left = ({ u }) => { const m = Math.max(...(u?.rows || []).map(r => r.used ?? 0)); return m > 0 ? <small>%{100 - m} kaldı</small> : null }
+const Left = ({ u }) => { const m = Math.max(...(u?.rows || []).filter(r => !r.label.startsWith('Claude/GPT')).map(r => r.used ?? 0)); return m > 0 ? <small>%{100 - m} kaldı</small> : null }
 
 export function Dot({ t }) {
   const k = !t ? '' : t.status === 'waiting' ? 'waiting' : t.status === 'running' ? 'running' : t.status === 'error' ? 'error' : t.unread ? 'unread' : ''
@@ -93,16 +93,16 @@ function Composer({ app, thread, hint }) {
 export function Chat({ app, thread, items, live, hint, empty }) {
   const [shown, setShown] = useState(PAGE)
   const box = useRef(), stick = useRef(true)
-  const text = useDeferredValue(live?.text || '')
+  const draft = useDeferredValue(live)
   const pending = app.state.pending[thread.id] || []
-  useLayoutEffect(() => { if (stick.current) box.current.scrollTop = box.current.scrollHeight }, [items, text, pending.length, thread.queue?.length])
+  useLayoutEffect(() => { if (stick.current) box.current.scrollTop = box.current.scrollHeight }, [items, draft, pending.length, thread.queue?.length])
   const busy = thread.status === 'running'
   return <div className="chat">
     <div className="scroll" ref={box} onScroll={e => { const b = e.target; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}><div className="col">
       {items && !items.length && !busy && <div className="empty">{empty}</div>}
       {items?.length > shown && <button className="link" onClick={() => { stick.current = false; setShown(shown + PAGE * 3) }}>Önceki {items.length - shown} öğeyi göster</button>}
       {items?.slice(-shown).map((it, i, a) => <Item key={it.id} it={it} app={app} thread={thread} last={i === a.length - 1} />)}
-      {text && (live.kind === 'assistant' ? <div className="assistant"><Markdown text={text} /></div> : <div className="pre dim">{text.slice(-600)}</div>)}
+      {draft?.text && (draft.kind === 'assistant' ? <div className="assistant"><Markdown text={draft.text} /></div> : <div className="pre dim">{draft.text.slice(-600)}</div>)}
       {pending.map(p => <Permission key={p.id} p={p} thread={thread} app={app} />)}
       {busy && <div className="working"><i className="dot running" />Çalışıyor…</div>}
       {thread.queue?.filter(m => m.kind === 'user').map((m, i) => <div className="user queued" key={i}><small>Sırada</small><div className="pre">{m.text.slice(0, 500)}</div></div>)}

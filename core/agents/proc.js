@@ -16,6 +16,6 @@ export function jsonProcess(cmd, args, { cwd, env, onMessage, onExit }) {
   p.on('close', code => finish(code ? err.trim() || `Ajan kapandı (kod ${code})` : null))
   return {
     write: o => p.stdin.write(JSON.stringify(o) + '\n'),
-    kill: () => { p.stdin.end(); setTimeout(() => p.kill(), 1500).unref() },
+    kill: () => p.kill(),
   }
 }

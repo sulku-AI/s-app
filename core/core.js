@@ -13,6 +13,7 @@ import { backup, driveFolder } from './backup.js'
 
 const AUTO_TURNS = 25 // kullanıcı yazmadan koordinatörün art arda en fazla kaç tur dönebileceği
 const HANDOFF = 30_000
+const IDLE = 10 * 60_000
 const AGY_MODES = { default: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' }
 const NAMES = { user: 'Kullanıcı', assistant: 'Ajan', report: 'Thread raporu', note: 'Not' }
 
@@ -61,6 +62,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
 
   function session(t) {
     const cur = live.get(t.id)
+    clearTimeout(cur?.timer)
     if (cur?.accountId === t.accountId) return cur.session
     cur?.session.close()
     const a = account(t.accountId), box = { accountId: a.id }
@@ -90,7 +92,8 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     if (e.type === 'models') { if (e.models.length) models[a.id] = e.models; return changed() }
     if (e.type === 'permission') {
       // Kendi koordinatör araçlarımız için sorma
-      const own = a.provider !== 'claude' && /(^|[^a-z])(list_threads|start_thread|suggest_threads|message_thread|read_thread|stop_thread|remember)$/.test(e.tool) && e.options.find(o => o.kind === 'allow_once')
+      const own = (/^(mcp__)?s_+(list_threads|start_thread|suggest_threads|message_thread|read_thread|stop_thread|remember)$/.test(e.tool)
+        || (e.tool === 'call_mcp_tool' && e.input?.ServerName === 's')) && e.options.find(o => o.kind === 'allow_once')
       if (own) return live.get(t.id).session.answer(e.id, own.id)
       pending.set(t.id, [...(pending.get(t.id) || []), e]); t.status = 'waiting'; return changed()
     }
@@ -127,6 +130,9 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       queue(thread(p.coordId), { kind: 'report', text, threadId: t.id })
     }
     changed()
+    // Boşta kalan ajan süreci belleği tutmasın; sonraki mesaj oturumu sürdürür
+    const box = live.get(t.id)
+    if (box) box.timer = setTimeout(() => { if (live.get(t.id) === box) { live.delete(t.id); box.session.close() } }, IDLE).unref()
     if (!stopped && !error) pump(t)
     refreshUsage(t.accountId)
   }
@@ -374,6 +380,6 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     call: async (method, ...args) => Object.hasOwn(api, method) ? api[method](...args) : fail('Bilinmeyen çağrı'),
     // Kapanışta kalan sıra ve raporlar state.json'da durur; açılışta sürdürülür
     resume() { for (const t of state.threads) if (t.status === 'idle') pump(t) },
-    close() { server.close(); for (const { session } of live.values()) session?.close(); live.clear(); store.save() },
+    close() { server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
   }
 }
