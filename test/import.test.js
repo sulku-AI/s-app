@@ -39,7 +39,7 @@ test('all sources, complete text, ids round-trip', async () => {
     msg('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'y'.repeat(5000), is_error: true }]),
   ]));
   put('.claude/projects/-w-demo/s2.jsonl', jsonl([msg('assistant', 'nobody asked')]));
-  put('Library/Application Support/Claude/claude-code-sessions/a/b/local_1.json', JSON.stringify({ cliSessionId: 's1', title: 'Desktop title' }));
+  put((process.platform === 'win32' ? 'AppData/Roaming' : 'Library/Application Support') + '/Claude/claude-code-sessions/a/b/local_1.json', JSON.stringify({ cliSessionId: 's1', title: 'Desktop title' }));
 
   const log = (id, rows) => put(`.gemini/antigravity/brain/${id}/.system_generated/logs/transcript_full.jsonl`, jsonl(rows));
   const turn = [

@@ -91,7 +91,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     const o = { env, account: a, ...opts }
     if (a.provider === 'claude') return (open.claude || openClaude)(o)
     if (a.provider === 'agy') return (open.acp || openAcp)({ ...o, bin: 'agy', args: ['acp', ...acc.agyArgs(a)], modes: AGY_MODES })
-    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [acc.API[a.api].id || a.api], share: 'disabled', autoupdate: false }) }
+    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [acc.API[a.api].id || a.api], share: 'disabled', autoupdate: false, agent: { title: { disable: true } } }) }
     e[acc.API[a.api].env] = decrypt(secrets()[a.id])
     return (open.acp || openAcp)({ ...o, env: e, bin: opencode, args: ['acp'], modes: { default: 'build', plan: 'plan' } })
   }
@@ -321,6 +321,11 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     changed()
   }
 
+  // Dakikalık sayaç: istek giderken artsın, sonra kendiliğinden boşalsın
+  const counter = setInterval(() => {
+    for (const a of state.accounts) if (a.api === 'nvidia' && (usageCache[a.id]?.rows?.[0]?.used || state.threads.some(t => t.accountId === a.id && t.status === 'running'))) refreshUsage(a.id)
+  }, 3000).unref()
+
   // ---- başka uygulamalardaki sohbetler ----
   function adopt(p, conv, items) {
     const a = conv.source === 'claude-code' || conv.source === 'claude-web' ? 'claude' : 'agy'
@@ -521,6 +526,6 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     // Kapanışta kalan sıra ve raporlar state.json'da durur; açılışta sürdürülür
     sync,
     resume() { syncLoop(); for (const t of state.threads) if (t.status === 'idle') pump(t) },
-    close() { closed = true; clearTimeout(syncTimer); server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
+    close() { closed = true; clearTimeout(syncTimer); clearInterval(counter); server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
   }
 }

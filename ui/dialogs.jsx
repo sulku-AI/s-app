@@ -70,7 +70,7 @@ export function Import({ app, onClose, projectId }) {
 export function UsageRows({ u }) {
   if (!u) return <small className="dim">Okunuyor…</small>
   return <>{u.error && <small className="err">Okunamadı: {u.error}</small>}{u.rows?.length === 0 && <small className="dim">Bu sağlayıcı kalan limiti bildirmiyor.</small>}
-    {u.rows?.map(r => <div className="usage" key={r.label}><span>{r.label}</span>{r.used != null && <><progress max={100} value={r.used} aria-label={r.label} className={r.used >= 90 ? 'hot' : ''} /><small title={r.reset && `Yenilenme: ${new Date(r.reset).toLocaleString('tr-TR')}`}>%{r.used}</small></>}</div>)}</>
+    {u.rows?.map(r => <div className="usage" key={r.label}><span title={r.title}>{r.label}{r.used == null && r.text && `: ${r.text}`}</span>{r.used != null && <><progress max={100} value={r.used} aria-label={r.label} className={r.used >= 90 ? 'hot' : ''} /><small title={r.reset && `Yenilenme: ${new Date(r.reset).toLocaleString('tr-TR')}`}>{r.text || `%${r.used}`}</small></>}</div>)}</>
 }
 
 export function Settings({ app, onClose }) {

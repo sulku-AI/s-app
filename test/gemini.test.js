@@ -24,7 +24,7 @@ function call(home, name, args, killAfter) {
   })
 }
 
-test('Gemini iş verir, rapor bekleyen çağrıya düşer, S koordinatörü çalışmaz', async () => {
+test('Gemini iş verir, rapor bekleyen çağrıya düşer, S koordinatörü çalışmaz', { skip: process.platform === 'win32' && 'bağlantı yalnızca Mac için' }, async () => {
   const { dir, home, core, agents, notices } = setup({ waitMs: 5000, noticeMs: 400 })
   const p = await core.call('createProject', { name: 'Site', path: dir }), a = { project_id: p.id }
   await core.call('setAgent', p.coordId, { mode: 'auto' })
@@ -43,7 +43,7 @@ test('Gemini iş verir, rapor bekleyen çağrıya düşer, S koordinatörü çal
   core.close()
 })
 
-test('kopan bekleme raporu kaybetmez; alınmayan rapor bildirilir; bitmeyen iş yeniden bekletir', async () => {
+test('kopan bekleme raporu kaybetmez; alınmayan rapor bildirilir; bitmeyen iş yeniden bekletir', { skip: process.platform === 'win32' && 'bağlantı yalnızca Mac için' }, async () => {
   const { dir, home, core, agents, notices } = setup()
   const p = await core.call('createProject', { name: 'Site', path: dir }), a = { project_id: p.id }
   await core.call('setGemini', true)
@@ -58,7 +58,7 @@ test('kopan bekleme raporu kaybetmez; alınmayan rapor bildirilir; bitmeyen iş 
   core.close()
 })
 
-test('bağlantı kapalıyken ve başkasının thread\'inde reddedilir', async () => {
+test('bağlantı kapalıyken ve başkasının thread\'inde reddedilir', { skip: process.platform === 'win32' && 'bağlantı yalnızca Mac için' }, async () => {
   const { dir, home, core } = setup()
   const p = await core.call('createProject', { name: 'Site', path: dir })
   const t = await core.call('createThread', p.id, { mode: 'auto' })

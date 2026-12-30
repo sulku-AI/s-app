@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { claudeEnv, openClaude } from './agents/claude.js'
@@ -82,6 +83,25 @@ export function parseUsage(text) {
   })
 }
 
+// opencode her model isteğini bir "assistant" iletisi olarak yazar.
+// shortcut: reddedilip yeniden denenen istekler ve anahtarın S dışındaki kullanımı sayılmaz; kesin sayı gerekirse araya yerel vekil koy
+const NIM_RPM = 40 // NVIDIA yayımlamıyor, forumda bildirilen değer (30.12.2026); hesabın gerçek sınırı build.nvidia.com'da sağ üstte
+export function countRows(a, now = Date.now()) {
+  const file = path.join(a.dir, 'opencode', 'opencode.db')
+  let min = 0, day = 0
+  if (fs.existsSync(file)) {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      const n = db.prepare("SELECT count(*) n FROM message WHERE time_created > ? AND json_extract(data, '$.role') = 'assistant'")
+      min = n.get(now - 60_000).n; day = n.get(new Date(now).setHours(0, 0, 0, 0)).n
+    } finally { db.close() }
+  }
+  const title = "S'ten bugün gönderilen istek"
+  return a.api === 'nvidia'
+    ? [{ ...row('Son 1 dakika', Math.min(100, 100 * min / NIM_RPM)), short: 'dk', text: `${min}/${NIM_RPM}` }, { label: 'Bugün', short: 'gün', text: String(day), title }]
+    : [{ label: 'Bugün', short: 'gün', text: String(day), title }]
+}
+
 const row = (label, used, reset) => ({ label, used: Math.round(used), reset })
 export async function usage(a, env, key) {
   if (a.provider === 'claude') {
@@ -98,9 +118,11 @@ export async function usage(a, env, key) {
     return JSON.parse(stdout).command.data.groups.flatMap(g => g.buckets.filter(b => b.remaining_fraction != null).map(b =>
       row(`${/gemini/i.test(g.name) ? 'Gemini' : 'Claude/GPT'} ${b.window === 'weekly' ? 'hafta' : '5 saat'}`, 100 * (1 - b.remaining_fraction), b.reset_time)))
   }
-  if (a.api !== 'openrouter') return [] // Gemini API, NIM ve Groq kalan kotayı veren bir uç sunmuyor
+  if (a.api !== 'openrouter') return a.api === 'gemini' ? [] : countRows(a) // NIM ve Groq kalan kotayı veren bir uç sunmuyor
   const res = await fetch('https://openrouter.ai/api/v1/key', { headers: { Authorization: `Bearer ${key}` } })
   if (!res.ok) throw new Error(`OpenRouter: ${res.status}`)
   const { data } = await res.json()
-  return data.limit ? [row('Kredi', 100 * data.usage / data.limit)] : [{ label: `Harcanan $${data.usage.toFixed(2)}` }]
+  const f = data.free_model_daily_requests, day = new Date().setUTCHours(24, 0, 0, 0)
+  return [...(f?.limit > 0 ? [{ ...row('Ücretsiz modeller (bugün)', 100 * f.used / f.limit, new Date(day).toISOString()), short: 'Gün', text: `${f.used}/${f.limit}` }] : []),
+    data.limit ? { ...row('Kredi', 100 * (data.limit - (data.limit_remaining ?? data.limit - data.usage)) / data.limit), short: '$' } : { label: 'Harcanan', short: '$', text: data.usage.toFixed(2) }]
 }

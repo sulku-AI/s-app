@@ -95,7 +95,7 @@ export function AgentPicker({ app, value, onChange }) {
   const { accounts, models, usage } = app.state, list = models[value.accountId], acc = accounts.find(a => a.id === value.accountId)
   const [loading, setLoading] = useState(false), [q, setQ] = useState('')
   const load = async id => { if (models[id] || loading) return; setLoading(true); await app.call('loadModels', id); setLoading(false) }
-  const left = a => { const m = Math.max(...(usage[a.id]?.rows || []).filter(r => r.used != null && !r.label.startsWith('Claude/GPT')).map(r => r.used)); return Number.isFinite(m) ? `%${100 - m} kaldı` : '' }
+  const left = a => { const m = Math.max(...(usage[a.id]?.rows || []).filter(r => r.used != null && !r.text && !r.label.startsWith('Claude/GPT')).map(r => r.used)); return Number.isFinite(m) ? `%${100 - m} kaldı` : '' }
   const name = list?.find(m => m.id === value.model)?.name || value.model || 'Varsayılan'
   return <Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<><Logo kind={brand(acc)} size={15} /><span className="cut">{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></span><ChevronDown size={14} /></>}>{close => <>
     <h5>Hesap</h5>{accounts.map(a => <button type="button" key={a.id} aria-pressed={a.id === value.accountId} onClick={() => { if (a.id !== value.accountId) { onChange({ accountId: a.id, model: null }); load(a.id) } }}><Logo kind={brand(a)} /><span className="grow cut">{a.name}</span><small>{left(a)}</small>{a.id === value.accountId && <Check size={15} />}</button>)}
