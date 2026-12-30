@@ -11,7 +11,8 @@ const put = (file, text = 'x') => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
-const names = (zip) => execFileSync('/usr/bin/unzip', ['-Z1', zip], { encoding: 'utf8' }).trim().split('\n');
+const [cmd, flag] = process.platform === 'win32' ? [`${process.env.SystemRoot}\\System32\\tar.exe`, '-tf'] : ['/usr/bin/unzip', '-Z1'];
+const names = (zip) => execFileSync(cmd, [flag, zip], { encoding: 'utf8' }).trim().split(/\r?\n/);
 
 test('zips only the allowed data, replaces same day', async () => {
   const data = tmp(), dest = tmp();
@@ -41,7 +42,7 @@ test('keeps newest 14 and touches nothing else', async () => {
   others.forEach((f) => assert.ok(left.includes(f)));
 });
 
-test('finds the Drive folder', () => {
+test('finds the Drive folder', { skip: process.platform === 'win32' }, () => {
   const home = tmp();
   assert.equal(driveFolder(home), null);
   const root = path.join(home, 'Library/CloudStorage/GoogleDrive-a@b.c');

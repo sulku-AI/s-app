@@ -5,6 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { defaultArchives, listConversations, readConversation } from '../core/import.js';
+import { DatabaseSync } from 'node:sqlite';
+
+const ZIP = process.platform === 'win32' ? [`${process.env.SystemRoot}\\System32\\tar.exe`, ['-a', '-cf']] : ['/usr/bin/zip', ['-qr']];
 
 const home = mkdtempSync(join(tmpdir(), 'imp-'));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -47,14 +50,15 @@ test('all sources, complete text, ids round-trip', async () => {
   ];
   log('main', turn);
   log('child', turn);
-  execFileSync('/usr/bin/sqlite3', [join(home, '.gemini/antigravity/conversation_summaries.db'),
-    `create table conversation_summaries(conversation_id,title,workspace_uris,parent_conversation_id);
-     insert into conversation_summaries values('main','Agy title','["file:///w/agy%20app"]',''),('child','c','','main');`]);
+  const db = new DatabaseSync(join(home, '.gemini/antigravity/conversation_summaries.db'));
+  db.exec(`create table conversation_summaries(conversation_id,title,workspace_uris,parent_conversation_id);
+     insert into conversation_summaries values('main','Agy title','["file:///w/agy%20app"]',''),('child','c','','main');`);
+  db.close();
 
   const takeout = [{ header: 'Gemini Apps', time: at(4), title: 'Prompted merhaba', safeHtmlItem: [{ html: `<p>selam</p>${long}` }], details: [{ url: 'https://gemini.google.com/app/abcdef123456' }] }];
   put('src/Takeout/Gemini Uygulamaları/Etkinliğim.json', JSON.stringify(takeout));
   mkdirSync(join(home, 'ai-hafiza/gelen'), { recursive: true });
-  execFileSync('/usr/bin/zip', ['-qr', join(home, 'ai-hafiza/gelen/takeout.zip'), 'Takeout'], { cwd: join(home, 'src') });
+  execFileSync(ZIP[0], [...ZIP[1], join(home, 'ai-hafiza/gelen/takeout.zip'), 'Takeout'], { cwd: join(home, 'src') });
   put('ai-hafiza/gelen/claude.json', JSON.stringify([{ uuid: 'u1', name: 'Web chat', chat_messages: [
     { sender: 'human', created_at: at(5), text: 'see file', attachments: [{ extracted_content: long }] },
     { sender: 'assistant', created_at: at(5), content: [{ type: 'text', text: 'seen' }] },
