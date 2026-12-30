@@ -15,7 +15,7 @@ const day = s => s ? new Date(s).toLocaleDateString('tr-TR', { day: 'numeric', m
 function ProjectFields({ app, v, set }) {
   return <>
     <Field label="Ad"><input className="text" autoFocus value={v.name} onChange={e => set({ ...v, name: e.target.value })} /></Field>
-    <Field label="Klasör"><div className="row"><span className="grow path">{v.path ? short(v.path, app.state.home) : 'Seçilmedi'}</span><button type="button" onClick={async () => { const p = await window.s.pick('folder'); if (p) set({ ...v, path: p, name: v.name || p.split('/').pop() }) }}>Klasör seç</button></div></Field></>
+    <Field label="Klasör"><div className="row"><span className="grow path">{v.path ? short(v.path, app.state.home) : 'Seçilmedi'}</span><button type="button" onClick={async () => { const p = await window.s.pick('folder'); if (p) set({ ...v, path: p, name: v.name || p.split(/[\\/]/).pop() }) }}>Klasör seç</button></div></Field></>
 }
 const blank = app => ({ name: '', path: '', instructions: '', accountId: app.state.accounts[0].id, model: null })
 
@@ -55,7 +55,7 @@ export function Import({ app, onClose, projectId }) {
     if (typeof n === 'number') { app.toast(`${n} sohbet taşındı.`); app.open(p.coordId); onClose() }
   }
   return <Dialog title="Sohbet taşı" wide onClose={onClose}>
-    <p className="dim">Seçtiklerin projeye thread olarak kopyalanır. Asılları yerinde kalır.</p>
+    <p className="dim">Seçtiklerin projeye thread olarak kopyalanır. Asılları yerinde kalır. Proje klasöründe Antigravity ya da Claude Code ile bundan sonra yazdıkların kendiliğinden gelir.</p>
     <div className="row"><input className="text grow" type="search" placeholder="Ara" aria-label="Ara" value={q} onChange={e => setQ(e.target.value)} />
       <select aria-label="Kaynak" value={src} onChange={e => setSrc(e.target.value)}><option value="">Tüm kaynaklar</option>{Object.entries(SRC).map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
       <button onClick={async () => { const f = await window.s.pick('archive'); if (f) { setList(null); await app.call('addArchive', f); load() } }}>Dışa aktarma ekle</button></div>
@@ -88,19 +88,19 @@ export function Settings({ app, onClose }) {
   return <Dialog title="Ayarlar" wide onClose={onClose}>
     <h3>Hesaplar ve kullanım</h3>
     {accounts.map(a => <div className={'card ' + brand(a)} key={a.id}><div className="row"><Logo kind={brand(a)} size={20} /><input className="text grow plain" aria-label="Hesap adı" defaultValue={a.name} onBlur={e => e.target.value.trim() && e.target.value !== a.name && app.call('renameAccount', a.id, e.target.value.trim())} />
-      <small>{a.email || { claude: 'Mac\'teki Claude girişi', agy: 'Mac\'teki Antigravity girişi', api: 'API anahtarı' }[a.provider]}</small>{a.dir && <button onClick={() => app.call('removeAccount', a.id)}>Kaldır</button>}</div><UsageRows u={usage[a.id]} /></div>)}
+      <small>{a.email || { claude: 'Bu bilgisayardaki Claude girişi', agy: 'Bu bilgisayardaki Antigravity girişi', api: 'API anahtarı' }[a.provider]}</small>{a.dir && <button onClick={() => app.call('removeAccount', a.id)}>Kaldır</button>}</div><UsageRows u={usage[a.id]} /></div>)}
     <form className="card" onSubmit={add}><div className="row wrap"><select aria-label="Hesap türü" value={kind} onChange={e => setKind(e.target.value)}><option value="">Hesap ekle…</option><option value="claude">Claude üyeliği</option><option value="agy">Antigravity üyeliği (Google AI)</option>{Object.entries(apis).map(([k, x]) => <option key={k} value={k}>{x.name} (API anahtarı)</option>)}</select>
       {kind && <input className="text grow" placeholder="Görünen ad (ör. Antigravity 2)" aria-label="Görünen ad" value={name} onChange={e => setName(e.target.value)} />}
       {api && <input className="text grow" type="password" autoComplete="off" placeholder="API anahtarı" aria-label="API anahtarı" value={key} onChange={e => setKey(e.target.value)} />}
       {kind && <button className="primary" disabled={busy || (api && !key.trim())}>{busy ? (api ? 'Ekleniyor…' : 'Tarayıcıda giriş bekleniyor…') : api ? 'Ekle' : 'Giriş yap'}</button>}</div>
       {kind === 'gemini' && <p className="dim">Google AI Studio anahtarı kullanır ve Antigravity limitinden ayrıdır. Gemini uygulamasındaki üyelik limiti dışarıya açık olmadığı için burada kullanılamaz; anahtar ücretli olabilir.</p>}
       {kind && !api && <p className="dim">Tarayıcıda resmî giriş sayfası açılır. Ekleyeceğin hesabı orada seç.</p>}</form>
-    <h3>Gemini'yi koordinatör yap</h3>
+    {app.state.geminiCommand && <><h3>Gemini'yi koordinatör yap</h3>
     <div className="card gemini"><div className="row"><Logo kind="gemini" size={20} /><span className="grow">{settings.gemini ? 'Bağlantı açık. Gemini projelerini görebilir ve thread başlatabilir.' : 'Gemini uygulamasında konuşursun, işi S\'teki thread\'ler yapar, rapor aynı sohbete gelir.'}</span>
       <button className={settings.gemini ? '' : 'primary'} onClick={() => app.call('setGemini', !settings.gemini)}>{settings.gemini ? 'Kapat' : 'Bağlantıyı aç'}</button></div>
       {settings.gemini && <><ol className="how"><li>Gemini uygulamasında Local MCP ekleme ekranını aç.</li><li>Ad olarak <b>S</b> yaz, Komut alanına aşağıdakini yapıştır, diğer alanları boş bırak.</li><li>Yeni bir sohbette <b>@S</b> ile başla ya da Task modunu kullan.</li></ol>
         <div className="row"><code className="path grow">{app.state.geminiCommand}</code><button onClick={async () => { await navigator.clipboard.writeText(app.state.geminiCommand); app.toast('Komut kopyalandı.') }}>Kopyala</button></div>
-        <p className="dim">Gemini'nin başlattığı işler değişiklikten önce S'te senden izin ister. Gemini'nin okuduğu proje adları, talimatlar, hafıza ve raporlar Google'a gider.</p></>}</div>
+        <p className="dim">Gemini'nin başlattığı işler değişiklikten önce S'te senden izin ister. Gemini'nin okuduğu proje adları, talimatlar, hafıza ve raporlar Google'a gider.</p></>}</div></>}
     <h3>Yedekleme</h3>
     <div className="card"><div className="row"><span className="grow">{settings.backupDir ? <>Her gün: <span className="path">{settings.backupDir.replace(home, '~')}</span>{settings.lastBackup && <small> · Son yedek {new Date(settings.lastBackup).toLocaleString('tr-TR')}</small>}</> : 'Kapalı. Yedekte projeler ve konuşmalar olur; girişler ve anahtarlar olmaz.'}</span>
       {settings.backupDir ? <><button onClick={async () => await app.call('backupNow') && app.toast('Yedek alındı.')}>Şimdi yedekle</button><button onClick={() => app.call('setBackup', null)}>Kapat</button></>

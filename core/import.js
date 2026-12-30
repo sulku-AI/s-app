@@ -8,9 +8,16 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 
 const exec = promisify(execFile);
-const run = async (cmd, args) => (await exec(cmd, args, { maxBuffer: 2 ** 29 })).stdout;
+const run = async (cmd, args) => (await exec(cmd, args, { maxBuffer: 2 ** 29, windowsHide: true })).stdout;
+const WIN = process.platform === 'win32';
+// Windows ships bsdtar, which reads zip files
+const TAR = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+const zipNames = (file) => (WIN ? run(TAR, ['-tf', file]) : run('/usr/bin/unzip', ['-Z1', file]));
+const zipRead = (file, pattern) => (WIN ? run(TAR, ['-xOf', file, pattern]) : run('/usr/bin/unzip', ['-p', file, pattern]));
 const ls = (dir) => { try { return readdirSync(dir).map((n) => join(dir, n)); } catch { return []; } };
 const mtime = (f) => { try { return statSync(f).mtimeMs; } catch { return 0; } };
 const str = (v) => (typeof v === 'string' ? v : '');
@@ -150,8 +157,8 @@ async function claudeCode(file, pr, titles) {
 const claudeFiles = (home) => ls(join(home, '.claude/projects')).flatMap(ls).filter((f) => f.endsWith('.jsonl'));
 
 async function desktopTitles(home) {
-  const files = ls(join(home, 'Library/Application Support/Claude/claude-code-sessions')).flatMap(ls).flatMap(ls)
-    .filter((f) => /\/local_[^/]*\.json$/.test(f));
+  const files = ls(join(home, WIN ? 'AppData/Roaming' : 'Library/Application Support', 'Claude/claude-code-sessions')).flatMap(ls).flatMap(ls)
+    .filter((f) => /^local_.*\.json$/.test(basename(f)));
   const rows = await pool(files, async (f) => JSON.parse(await readFile(f, 'utf8')));
   return new Map(rows.filter((r) => r.cliSessionId && r.title).map((r) => [r.cliSessionId, r.title]));
 }
@@ -168,8 +175,10 @@ async function agySummaries(home) {
     const copy = join(dir, 'c.db'); // live WAL database: query a private copy
     await copyFile(db, copy);
     await copyFile(db + '-wal', copy + '-wal').catch(() => {});
-    const out = await run('/usr/bin/sqlite3', ['-json', copy, 'select conversation_id,title,workspace_uris,parent_conversation_id from conversation_summaries']);
-    return new Map(JSON.parse(out || '[]').map((r) => [r.conversation_id, r]));
+    const q = new DatabaseSync(copy);
+    try {
+      return new Map(q.prepare('select conversation_id,title,workspace_uris,parent_conversation_id from conversation_summaries').all().map((r) => [r.conversation_id, r]));
+    } finally { q.close(); }
   } catch {
     return new Map();
   } finally {
@@ -180,7 +189,7 @@ async function agySummaries(home) {
 function workspace(uris) {
   const m = str(uris).match(/file:\/\/(\/[^"',\]\s]*)/);
   if (!m) return null;
-  try { return decodeURIComponent(m[1]); } catch { return m[1]; }
+  try { return fileURLToPath(`file://${m[1]}`); } catch { return m[1]; }
 }
 
 async function antigravity(home, sessionId, pr, summaries) {
@@ -278,11 +287,11 @@ async function readArchive(file) {
   if (file.endsWith('.json')) {
     chats.push(...parseJson(await readFile(file, 'utf8')));
   } else {
-    const members = (await run('/usr/bin/unzip', ['-Z1', file])).split('\n').filter((n) => n.endsWith('.json'));
+    const members = (await zipNames(file)).split(/\r?\n/).filter((n) => n.endsWith('.json'));
     for (const name of members) {
       // unzip takes patterns and can't be handed every non-ASCII name verbatim: wildcard those runs
       const pattern = name.replace(/[^A-Za-z0-9/._ ()-]+/g, '*');
-      try { chats.push(...parseJson(await run('/usr/bin/unzip', ['-p', file, pattern]))); } catch { /* skip member */ }
+      try { chats.push(...parseJson(await zipRead(file, pattern))); } catch { /* skip member */ }
     }
   }
   cache.set(file, { mtime: m, chats });
@@ -335,4 +344,26 @@ export async function readConversation(id, { home = homedir(), archives = defaul
     return antigravity(home, key, pr, await agySummaries(home));
   }
   return (await archiveChats(archives, pr))(id);
+}
+
+// ---------- live sync ----------
+// Every conversation another app may still be writing to; mtime tells whether it moved
+export function liveSources(home) {
+  const out = new Map();
+  const add = (id, file) => { const m = mtime(file); if (m && !(out.get(id)?.mtime >= m)) out.set(id, { id, file, mtime: m }); };
+  for (const f of claudeFiles(home)) add(`claude-code:${basename(f, '.jsonl')}`, f);
+  for (const d of ls(join(agyRoot(home), 'brain'))) add(`antigravity:${basename(d)}`, agyLog(home, basename(d)));
+  return [...out.values()];
+}
+
+const folders = new Map(); // claude file -> cwd
+let agyIndex = { key: '', rows: new Map() };
+export async function liveFolder({ id, file }, home) {
+  if (id.startsWith('antigravity:')) {
+    const db = join(agyRoot(home), 'conversation_summaries.db'), key = `${db}:${mtime(db)}:${mtime(db + '-wal')}`;
+    if (agyIndex.key !== key) agyIndex = { key, rows: await agySummaries(home) };
+    return workspace(agyIndex.rows.get(id.slice(12))?.workspace_uris);
+  }
+  if (!folders.has(file)) for await (const d of lines(file)) if (str(d.cwd)) { folders.set(file, d.cwd); break; }
+  return folders.get(file) ?? null;
 }

@@ -1,13 +1,13 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { openStore } from './store.js'
 import { openClaude } from './agents/claude.js'
 import { openAcp } from './agents/acp.js'
 import * as acc from './accounts.js'
-import { listConversations, readConversation, defaultArchives } from './import.js'
+import { listConversations, readConversation, defaultArchives, liveSources, liveFolder } from './import.js'
 import { listSkills, addSkill } from './skills.js'
 import { backup, driveFolder } from './backup.js'
 
@@ -16,6 +16,8 @@ const GEMINI_THREADS = 5 // Gemini uygulamasının aynı anda çalıştırabilec
 const GEMINI_WAITS = 30 // raporsuz art arda bekleme; her bekleme Gemini kotasından harcar
 const HANDOFF = 30_000
 const IDLE = 10 * 60_000
+const SYNC = 3000
+const WIN = process.platform === 'win32'
 const AGY_MODES = { default: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' }
 const NAMES = { user: 'Kullanıcı', assistant: 'Ajan', report: 'Thread raporu', note: 'Not' }
 
@@ -32,6 +34,8 @@ const WORKER = `Bir projenin thread'isin: tek bir işi baştan sona yaparsın. S
 export function createCore({ dataDir, home, env = process.env, node = process.execPath, nodeEnv = {}, opencode = 'opencode',
   encrypt = null, decrypt = null, open = {}, waitMs = 20_000, noticeMs = 45_000 }) {
   const store = openStore(dataDir), { state } = store
+  // Windows'ta soket dosyası yok; veri klasörüne özgü adlandırılmış kanal kullanılır
+  const sock = WIN ? `\\\\.\\pipe\\s-${createHash('sha256').update(path.resolve(dataDir).toLowerCase()).digest('hex').slice(0, 24)}` : path.join(dataDir, 's.sock')
   const bus = new EventEmitter()
   const live = new Map() // threadId -> { session, accountId }
   const pending = new Map() // threadId -> izin istekleri
@@ -45,7 +49,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const account = id => state.accounts.find(a => a.id === id) || fail('Hesap bulunamadı')
   function fail(m) { throw new Error(m) }
 
-  const snapshot = () => ({ ...state, home, dataDir, pending: Object.fromEntries(pending), models, geminiCommand: path.join(home, '.s', 'gemini-mcp'), usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
+  const snapshot = () => ({ ...state, home, dataDir, pending: Object.fromEntries(pending), models, geminiCommand: WIN ? null : path.join(home, '.s', 'gemini-mcp'), usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
   const changed = () => { store.save(); bus.emit('event', { type: 'state', state: snapshot() }) }
   const add = (threadId, item) => { const it = store.append(threadId, item); bus.emit('event', { type: 'item', threadId, item: it }); return it }
 
@@ -279,12 +283,11 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   function linkGemini() {
     const q = s => `'${String(s).replaceAll("'", "'\\''")}'`
     fs.mkdirSync(path.dirname(launcher), { recursive: true, mode: 0o700 })
-    fs.writeFileSync(launcher, `#!/bin/sh\n# S uygulaması yazar; Gemini uygulaması yerel MCP sunucusu olarak çalıştırır\n${Object.entries(nodeEnv).map(([k, v]) => `export ${k}=${q(v)}\n`).join('')}exec ${[node, path.join(import.meta.dirname, 'mcp-bridge.js'), path.join(dataDir, 's.sock'), 'gemini', 'gemini'].map(q).join(' ')}\n`, { mode: 0o700 })
+    fs.writeFileSync(launcher, `#!/bin/sh\n# S uygulaması yazar; Gemini uygulaması yerel MCP sunucusu olarak çalıştırır\n${Object.entries(nodeEnv).map(([k, v]) => `export ${k}=${q(v)}\n`).join('')}exec ${[node, path.join(import.meta.dirname, 'mcp-bridge.js'), sock, 'gemini', 'gemini'].map(q).join(' ')}\n`, { mode: 0o700 })
   }
-  if (state.settings.gemini) linkGemini()
+  if (state.settings.gemini && !WIN) linkGemini()
 
-  const sock = path.join(dataDir, 's.sock')
-  fs.rmSync(sock, { force: true })
+  if (!WIN) fs.rmSync(sock, { force: true })
   const server = net.createServer({ allowHalfOpen: true }, c => {
     let b = '', gone = false
     c.on('error', () => {})
@@ -316,6 +319,73 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     try { usageCache[id] = { rows: await acc.usage(a, env, a.provider === 'api' && decrypt(secrets()[id])), at: Date.now() } }
     catch (e) { usageCache[id] = { ...usageCache[id], error: e.message.slice(0, 200) } }
     changed()
+  }
+
+  // ---- başka uygulamalardaki sohbetler ----
+  function adopt(p, conv, items) {
+    const a = conv.source === 'claude-code' || conv.source === 'claude-web' ? 'claude' : 'agy'
+    const t = newThread(p.id, { title: conv.title, accountId: a, imported: conv.id, source: conv.source, srcTitle: conv.title })
+    for (const i of items) store.append(t.id, i)
+    // Aynı klasördeki Claude sohbeti özgün oturumdan çatallanır: bağlam eksiksiz, asıl kayıt değişmez
+    if (conv.native?.agent === 'claude' && conv.cwd === p.path) { t.native = { claude: { id: conv.native.sessionId, fork: true } }; t.seen = { claude: items.at(-1)?.id } }
+    if (conv.end) t.updatedAt = conv.end
+    return t
+  }
+
+  // Kaynak kayıtlar yalnızca sona eklenir ve sıra numarası kimliktir: yeni ya da değişmiş satırları yazmak yeter
+  function catchUp(t, conv, items) {
+    const old = new Map(store.items(t.id).map(i => [i.id, JSON.stringify(i)]))
+    let fresh = false
+    for (const i of items) {
+      if (old.get(i.id) === JSON.stringify(i)) continue
+      add(t.id, i)
+      if (!old.has(i.id)) fresh = true
+    }
+    if (t.native?.claude?.fork) t.seen = { ...t.seen, claude: items.at(-1)?.id }
+    if (t.title === String(t.srcTitle).slice(0, 80)) t.title = String(conv.title).slice(0, 80)
+    t.srcTitle = conv.title
+    if (fresh) { t.unread = true; if (conv.end > t.updatedAt) t.updatedAt = conv.end }
+  }
+
+  // macOS ve Windows dosya adlarında büyük/küçük harf ayırmaz
+  const norm = f => path.resolve(f).normalize('NFC').toLowerCase()
+  const inProject = (f, p) => norm(f) === norm(p.path) || (norm(p.path) !== norm(home) && norm(f).startsWith(norm(p.path) + path.sep))
+  const empty = new Map() // sohbet -> gösterilecek mesajı olmayan son hali
+
+  // Eklenmiş projelerin klasöründe, proje eklendikten sonra yazılan sohbetleri getirir
+  async function sync() {
+    const mine = new Set(state.threads.flatMap(t => Object.values(t.native || {}).filter(n => !n.fork).map(n => n.id)))
+    for (const s of liveSources(home)) {
+      if (mine.has(s.id.split(':')[1]) || empty.get(s.id) === s.mtime) continue
+      const linked = state.threads.filter(t => t.imported === s.id)
+      const due = linked.filter(t => !t.archived && !project(t.projectId).archived && t.srcTime !== s.mtime && t.status !== 'running' && t.status !== 'waiting')
+      if (linked.length && !due.length) continue
+      let p
+      if (!linked.length) {
+        const open = state.projects.filter(x => !x.archived && Date.parse(x.createdAt) < s.mtime)
+        const dir = open.length && await liveFolder(s, home)
+        p = dir && open.filter(x => inProject(dir, x)).sort((a, b) => b.path.length - a.path.length)[0]
+        if (!p) continue
+      }
+      const r = await readConversation(s.id, { home, archives: [] })
+      if (!r) { empty.set(s.id, s.mtime); continue }
+      if (p) {
+        // S'in az önce açtığı Claude oturumunun kimliği henüz gelmemiş olabilir; onu dışarıdan gelmiş sanma
+        const starting = state.threads.some(t => (t.status === 'running' || t.status === 'waiting') && account(t.accountId).provider === 'claude' && (!t.native?.[t.accountId] || t.native[t.accountId].fork))
+        const known = state.threads.some(t => t.imported === s.id || Object.values(t.native || {}).some(n => !n.fork && n.id === s.id.split(':')[1]))
+        if (known || (starting && s.id.startsWith('claude-code:'))) continue
+        const t = adopt(p, r.conv, r.items)
+        t.srcTime = s.mtime; t.unread = true
+      } else for (const t of due) if (t.status !== 'running' && t.status !== 'waiting') { catchUp(t, r.conv, r.items); t.srcTime = s.mtime }
+      changed()
+    }
+  }
+  let syncTimer, closed = false
+  async function syncLoop() {
+    const t0 = Date.now()
+    await sync().catch(e => console.error('Aktarım:', e.message))
+    // Çok büyük sohbetleri okumak işlemciyi sürekli meşgul etmesin
+    if (!closed) syncTimer = setTimeout(syncLoop, Math.max(SYNC, 10 * (Date.now() - t0)))
   }
 
   // ---- arayüzün çağırdıkları ----
@@ -427,12 +497,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       for (const id of ids) {
         if (state.threads.some(t => t.imported === id && t.projectId === projectId)) continue
         const { conv, items } = await readConversation(id, { home, archives: archives() })
-        const a = conv.source === 'claude-code' || conv.source === 'claude-web' ? 'claude' : 'agy'
-        const t = newThread(p.id, { title: conv.title, accountId: a, imported: id, source: conv.source })
-        for (const i of items) store.append(t.id, i)
-        // Aynı klasördeki Claude sohbeti özgün oturumdan çatallanır: bağlam eksiksiz, asıl kayıt değişmez
-        if (conv.native?.agent === 'claude' && conv.cwd === p.path) { t.native = { claude: { id: conv.native.sessionId, fork: true } }; t.seen = { claude: items.at(-1)?.id } }
-        if (conv.end) t.updatedAt = conv.end
+        adopt(p, conv, items)
         n++
       }
       changed()
@@ -440,7 +505,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     },
     skills: () => listSkills(home),
     addSkill: src => addSkill(home, src),
-    setGemini(on) { if (on) linkGemini(); state.settings.gemini = !!on; changed() },
+    setGemini(on) { if (on && WIN) fail('Gemini bağlantısı şimdilik yalnızca Mac\'te çalışıyor.'); if (on) linkGemini(); state.settings.gemini = !!on; changed() },
     setBackup(dir) { state.settings.backupDir = dir; changed(); return dir && api.backupNow() },
     async backupNow() {
       const r = await backup(dataDir, state.settings.backupDir)
@@ -454,7 +519,8 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     on: f => { bus.on('event', f); return () => bus.off('event', f) },
     call: async (method, ...args) => Object.hasOwn(api, method) ? api[method](...args) : fail('Bilinmeyen çağrı'),
     // Kapanışta kalan sıra ve raporlar state.json'da durur; açılışta sürdürülür
-    resume() { for (const t of state.threads) if (t.status === 'idle') pump(t) },
-    close() { server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
+    sync,
+    resume() { syncLoop(); for (const t of state.threads) if (t.status === 'idle') pump(t) },
+    close() { closed = true; clearTimeout(syncTimer); server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
   }
 }

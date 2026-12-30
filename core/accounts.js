@@ -1,11 +1,12 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { claudeEnv, openClaude } from './agents/claude.js'
 import { openAcp } from './agents/acp.js'
 
-const run = promisify(execFile)
+const run = (cmd, args, o) => promisify(execFile)(cmd, args, { windowsHide: true, ...o })
 export const API = {
   // Antigravity üyeliğinden ayrı kota. Gemini uygulamasının üyelik kotasını dışarıya açan resmî bir yol yok (30.12.2026)
   gemini: { name: 'Gemini', env: 'GOOGLE_GENERATIVE_AI_API_KEY', id: 'google' },
@@ -35,10 +36,10 @@ export function login(a, env, signal) {
     ? ['claude', ['auth', 'login', '--claudeai'], claudeEnv(env, a)]
     : ['agy', ['acp', '--login', ...agyArgs(a)], env]
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { env: e, signal, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60_000 })
+    const p = spawn(cmd, args, { env: e, signal, stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60_000, windowsHide: true })
     let out = ''
     for (const s of [p.stdout, p.stderr]) s.on('data', d => { out = (out + d).slice(-1500) })
-    p.on('error', reject)
+    p.on('error', e => reject(e.code === 'ENOENT' ? new Error(`${cmd} kurulu değil.`) : e))
     p.on('close', c => c === 0 ? resolve() : reject(new Error(out.trim() || 'Giriş tamamlanmadı.')))
   })
 }
@@ -50,7 +51,10 @@ export function linkUserSetup(a, home) {
     const src = path.join(home, from, n), dst = path.join(a.dir, n)
     if (!fs.existsSync(src) || fs.existsSync(dst)) continue
     fs.mkdirSync(path.dirname(dst), { recursive: true })
-    fs.symlinkSync(src, dst)
+    // Windows'ta sembolik bağlantı yönetici izni ister: klasöre junction, dosyaya sabit bağlantı yeter
+    if (process.platform !== 'win32') fs.symlinkSync(src, dst)
+    else if (fs.statSync(src).isDirectory()) fs.symlinkSync(src, dst, 'junction')
+    else fs.linkSync(src, dst)
   }
 }
 
@@ -81,7 +85,7 @@ export function parseUsage(text) {
 const row = (label, used, reset) => ({ label, used: Math.round(used), reset })
 export async function usage(a, env, key) {
   if (a.provider === 'claude') {
-    const s = openClaude({ env, account: a, cwd: process.env.HOME, onEvent() {} })
+    const s = openClaude({ env, account: a, cwd: os.homedir(), onEvent() {} })
     try {
       const { rate_limits: r } = await Promise.race([s.usage(), new Promise((_, no) => setTimeout(() => no(new Error('Zaman aşımı')), 20_000).unref())])
       return [['five_hour', '5 saat'], ['seven_day', 'Hafta'], ['seven_day_opus', 'Hafta (Opus)'], ['seven_day_sonnet', 'Hafta (Sonnet)']]

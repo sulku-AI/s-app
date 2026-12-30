@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, Notification, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, Tray } from 'electron'
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -6,23 +6,27 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createCore } from '../core/core.js'
 
-const root = path.join(import.meta.dirname, '..'), home = os.homedir()
+const root = path.join(import.meta.dirname, '..'), home = os.homedir(), WIN = process.platform === 'win32'
 const page = pathToFileURL(path.join(root, 'ui/index.html')).href
 if (process.env.S_DATA_DIR) app.setPath('userData', process.env.S_DATA_DIR)
+if (WIN) app.setAppUserModelId('local.s.app') // bildirimler için gerekli
 if (!app.requestSingleInstanceLock()) app.exit()
 
 // Finder'dan açılan uygulama terminalin PATH'ini görmez; ajanların araçları için gerekli
 function shellPath() {
+  // Resmî Windows kurulumlarının klasörleri; agy kurucusu PATH'i kendisi değiştirmez
+  if (WIN) return [process.env.PATH, `${home}\\.local\\bin`, `${process.env.LOCALAPPDATA}\\agy\\bin`].filter(Boolean).join(';')
   const extra = [`${home}/.local/bin`, '/opt/homebrew/bin', '/usr/local/bin']
   let p = ''
   try { p = execFileSync(process.env.SHELL || '/bin/zsh', ['-lic', 'printf "\\n@@%s@@" "$PATH"'], { encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).match(/@@(.*)@@/)?.[1] || '' } catch { /* varsayılan yeter */ }
   return [...new Set([...p.split(':'), ...extra, ...(process.env.PATH || '').split(':')])].filter(Boolean).join(':')
 }
 
-let win, core
+let win, core, tray
 function createWindow() {
   win = new BrowserWindow({
-    width: 1320, height: 860, minWidth: 820, minHeight: 560, title: 'S', titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 },
+    width: 1320, height: 860, minWidth: 820, minHeight: 560, title: 'S',
+    ...(WIN ? { icon: path.join(root, 'assets/icon.ico'), autoHideMenuBar: true } : { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#181b24' : '#e8ecf5',
     webPreferences: { preload: path.join(root, 'main/preload.cjs'), sandbox: true, contextIsolation: true },
   })
@@ -57,6 +61,13 @@ app.whenReady().then(() => {
     n.show()
   })
   createWindow()
+  if (WIN) { // Dock yok: pencere kapanınca uygulamaya buradan dönülür ya da çıkılır
+    const show = () => { if (!win) createWindow(); win.show() }
+    tray = new Tray(path.join(root, 'assets/icon.ico'))
+    tray.setToolTip('S')
+    tray.setContextMenu(Menu.buildFromTemplate([{ label: 'S\'i aç', click: show }, { label: 'Çıkış', click: () => app.quit() }]))
+    tray.on('click', show)
+  }
   core.resume()
   core.call('refreshUsage')
   const daily = async () => {

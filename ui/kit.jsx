@@ -44,7 +44,7 @@ const file = i => i?.file_path || i?.notebook_path || i?.Path || i?.path || i?.f
 export function describe(t) {
   const n = plain(t), f = file(t.input)
   if (OWN[n]) return { text: OWN[n], detail: t.input?.title || t.input?.Arguments?.title || '' }
-  if (f) return { text: { read: 'Okudu', edit: 'Düzenledi' }[kindOf(t)] || n, detail: f.split('/').pop(), path: f }
+  if (f) return { text: { read: 'Okudu', edit: 'Düzenledi' }[kindOf(t)] || n, detail: f.split(/[\\/]/).pop(), path: f }
   return { text: { run: 'Çalıştırdı', web: 'Baktı', read: 'Aradı' }[kindOf(t)] || n.replace(/^mcp__/, '').replaceAll('__', ' › '), detail: t.input?.command || t.input?.CommandLine || t.input?.pattern || t.title || '' }
 }
 export function summarize(tools) {

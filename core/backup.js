@@ -20,7 +20,8 @@ export async function backup(dataDir, destDir, now = new Date()) {
   try {
     const zip = path.join(work, name);
     // -y stores symlinks as links, so they cannot pull accounts or secrets in.
-    await run('/usr/bin/zip', ['-r', '-q', '-y', zip, ...entries, '-x', '*secrets.json'], { cwd: dataDir });
+    if (process.platform === 'win32') await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-cf', zip, '--exclude=*secrets.json', ...entries], { cwd: dataDir, windowsHide: true });
+    else await run('/usr/bin/zip', ['-r', '-q', '-y', zip, ...entries, '-x', '*secrets.json'], { cwd: dataDir });
     fs.mkdirSync(destDir, { recursive: true });
     fs.copyFileSync(zip, part);
     fs.renameSync(part, file);
@@ -36,12 +37,14 @@ export async function backup(dataDir, destDir, now = new Date()) {
 }
 
 export function driveFolder(home = os.homedir()) {
-  const cloud = path.join(home, 'Library', 'CloudStorage');
   const list = (dir) => { try { return fs.readdirSync(dir).sort(); } catch { return []; } };
+  const drive = (dir) => { const n = list(dir).find((x) => x === 'My Drive' || /^Drive['’‘ʼ′`´]ım$/.test(x.normalize('NFC'))); return n && path.join(dir, n); };
+  // Windows'ta Google Drive kendi sürücü harfiyle bağlanır
+  if (process.platform === 'win32') return [...'GHIJKLMNOPQRSTUVWXYZDEF'].map((l) => drive(`${l}:\\`)).find(Boolean) ?? null;
+  const cloud = path.join(home, 'Library', 'CloudStorage');
   for (const account of list(cloud).filter((n) => n.startsWith('GoogleDrive-'))) {
-    const child = list(path.join(cloud, account))
-      .find((n) => n === 'My Drive' || /^Drive['’‘ʼ′`´]ım$/.test(n.normalize('NFC')));
-    if (child) return path.join(cloud, account, child);
+    const child = drive(path.join(cloud, account));
+    if (child) return child;
   }
   return null;
 }

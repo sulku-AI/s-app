@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { DatabaseSync } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
 import { createCore } from '../core/core.js'
 
 const wait = async (f, ms = 4000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('zaman aşımı: ' + f); await new Promise(r => setTimeout(r, 10)) } }
@@ -149,5 +151,54 @@ test('önerilen thread kullanıcı başlatınca ve yalnızca bir kez başlar', a
   const it = (await core.call('items', p.coordId)).find(i => i.kind === 'suggest')
   await core.call('startSuggested', p.coordId, it.id, 0); await core.call('startSuggested', p.coordId, it.id, 0)
   assert.equal(agents.length, 2); assert.equal(agents[1].sent[0], 'testleri yaz')
+  core.close()
+})
+
+test('proje klasöründe başka uygulamada yazılanlar kendiliğinden gelir', async () => {
+  const { dir, home, core, agents, state } = setup()
+  const work = path.join(dir, 'is'), sub = path.join(work, 'alt'); fs.mkdirSync(sub, { recursive: true })
+  let clock = Date.now() - 60_000
+  const put = (f, rows) => { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, rows.map(r => JSON.stringify(r)).join('\n') + '\n'); clock += 5000; fs.utimesSync(f, clock / 1000, clock / 1000) }
+  const claude = (id, cwd, ...m) => put(path.join(home, '.claude/projects/x', `${id}.jsonl`), m.map((t, i) => ({ type: i % 2 ? 'assistant' : 'user', message: { content: t }, cwd, timestamp: new Date(clock + i).toISOString() })))
+  const agy = (id, ...m) => put(path.join(home, '.gemini/antigravity/brain', id, '.system_generated/logs/transcript_full.jsonl'), m.map((t, i) => i % 2 ? { source: 'MODEL', type: 'PLANNER_RESPONSE', content: t } : { type: 'USER_INPUT', content: `<USER_REQUEST>${t}</USER_REQUEST>` }))
+  claude('eski', work, 'projeden önce', 'tamam')
+  const p = await core.call('createProject', { name: 'P', path: work })
+  p.createdAt = new Date(clock + 1000).toISOString()
+  claude('c1', sub, 'dışarıdan')
+  claude('baska', path.join(dir, 'is2'), 'ilgisiz')
+  agy('a1', 'selam', 'merhaba')
+  const db = new DatabaseSync(path.join(home, '.gemini/antigravity/conversation_summaries.db'))
+  db.exec('create table conversation_summaries(conversation_id,title,workspace_uris,parent_conversation_id)')
+  db.prepare('insert into conversation_summaries values(?,?,?,?)').run('a1', 'Agy işi', JSON.stringify([pathToFileURL(work).href]), ''); db.close()
+
+  await core.sync(); await core.sync()
+  const got = () => state().then(s => s.threads.filter(t => t.imported))
+  assert.deepEqual((await got()).map(t => t.imported).sort(), ['antigravity:a1', 'claude-code:c1'])
+  const a = (await got()).find(t => t.source === 'antigravity'), c = (await got()).find(t => t.source === 'claude-code')
+  assert.equal(a.title, 'Agy işi'); assert.equal(a.unread, true)
+
+  // Yeni mesaj aynı thread'e eklenir, eskiler ikilenmez
+  agy('a1', 'selam', 'merhaba', 'devam et', 'bitti')
+  await core.sync()
+  assert.deepEqual((await core.call('items', a.id)).map(i => i.text), ['selam', 'merhaba', 'devam et', 'bitti'])
+
+  // S'te sürdürülmüş sohbete dışarıdan gelen mesaj, ajana geçmiş olarak aktarılır; tur sürerken beklenir
+  await core.call('send', a.id, 'S\'ten soru')
+  agy('a1', 'selam', 'merhaba', 'devam et', 'bitti', 'dışarıda yeni')
+  await core.sync()
+  assert.equal((await core.call('items', a.id)).length, 5)
+  agents[0].finish('S yanıtı'); await core.sync()
+  await core.call('send', a.id, 'gördün mü')
+  assert.match(agents[0].sent[1], /dışarıda yeni/); assert.doesNotMatch(agents[0].sent[1], /merhaba/)
+
+  // S'in kendi Claude oturumu dışarıdan gelmiş sayılmaz, arşivlenen geri gelmez
+  const own = await core.call('createThread', p.id, { accountId: 'claude' })
+  await core.call('send', own.id, 'x')
+  claude('kendi', work, 'x', 'y'); await core.sync()
+  agents.at(-1).emit({ type: 'session', sessionId: 'kendi' }); await core.sync()
+  await core.call('updateThread', c.id, { archived: true })
+  claude('c1', sub, 'dışarıdan', 'yanıt'); await core.sync()
+  assert.equal((await got()).length, 2)
+  assert.equal((await core.call('items', c.id)).length, 1)
   core.close()
 })

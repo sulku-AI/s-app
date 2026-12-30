@@ -100,7 +100,7 @@ function Overview({ app, project, threads, cur }) {
       {!threads.length && <p className="dim">Koordinatör iş başlattıkça thread'ler burada görünür.</p>}
       <button className="add" onClick={async () => { const t = await app.call('createThread', project.id); if (t) app.open(t.id) }}><Plus size={16} />Yeni thread</button>
     </> : <>
-      <h4>Klasör</h4><button className="link path" title="Finder'da göster" onClick={() => window.s.reveal(project.path)}>{project.path.replace(app.state.home, '~')}</button>
+      <h4>Klasör</h4><button className="link path" title="Klasörü göster" onClick={() => window.s.reveal(project.path)}>{project.path.replace(app.state.home, '~')}</button>
       <h4>Talimat</h4><textarea rows={5} aria-label="Talimat" defaultValue={project.instructions} placeholder="Her thread bunu görür" onBlur={e => e.target.value !== project.instructions && save({ instructions: e.target.value })} />
       <h4>Hafıza</h4>{project.memory.map((m, i) => <div className="row mem" key={m + i}><span className="grow">{m}</span><button className="icon" aria-label="Hafızadan sil" onClick={() => save({ memory: project.memory.filter((_, j) => j !== i) })}><X size={14} /></button></div>)}
       {!project.memory.length && <p className="dim">Koordinatör kalıcı kararları buraya yazar.</p>}
