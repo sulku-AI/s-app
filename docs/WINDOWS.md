@@ -13,3 +13,11 @@ S - Windows kurulumu
 5. Pencereyi kapatınca S saat yanındaki simgede çalışmayı sürdürür. Çıkmak için simgeye sağ tıkla > Çıkış.
 
 Herkes kendi Claude / Google hesabıyla giriş yapar; hesap paylaşılmaz.
+
+## Ortak projeye katılmak
+
+1. S'te sol menüden **Davetle katıl** de.
+2. Sana gönderilen `S-…` kodunu yapıştır, projenin bu bilgisayardaki klasörünü seç, adını yaz.
+3. Windows güvenlik duvarı sorarsa S'e izin ver.
+
+Sohbetler ikinizin de S'i açıkken canlı eşitlenir. Ajanlar senin bilgisayarında, senin hesabınla çalışır. Dosyalar eşitlenmez; kod için ikiniz de aynı git deposunu kullanın.

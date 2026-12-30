@@ -49,8 +49,8 @@ const Steps = memo(({ items, busy }) => {
 
 const Item = memo(({ it, app, thread, last }) => {
   if (it.kind === 'user') return it.from
-    ? <div className="brief"><small><CornerDownRight size={14} />{it.from === 'gemini' ? 'Gemini\'nin verdiği görev' : 'Koordinatörün verdiği görev'}</small><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
-    : <div className="user"><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
+    ? <div className="brief"><small><CornerDownRight size={14} />{it.from === 'gemini' ? 'Gemini\'nin verdiği görev' : 'Koordinatörün verdiği görev'}{it.who && ` · ${it.who}`}</small><Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
+    : <div className={'user' + (it.who ? ' peer' : '')}>{it.who && <small>{it.who}</small>}<Clip text={it.text} render={t => <div className="pre">{t}</div>} /></div>
   if (it.kind === 'assistant') return <div className="assistant"><Clip text={it.text} render={t => <Markdown text={t} />} /></div>
   if (it.kind === 'report') {
     const [head, ...rest] = it.text.split('\n'), title = head.match(/"(.*)" \(/)?.[1] || 'Thread', ok = / bitti\.$/.test(head)
@@ -72,9 +72,10 @@ const Item = memo(({ it, app, thread, last }) => {
   return null
 }, (a, b) => a.it === b.it && a.last === b.last && a.thread.accountId === b.thread.accountId && (a.it.kind !== 'note' || a.app.state === b.app.state))
 
-export const STATUS = t => !t ? 'Arşivde' : { waiting: 'Seni bekliyor', running: 'Çalışıyor', error: 'Hata verdi', stopped: 'Durduruldu' }[t.status] || (t.unread ? 'İncelemeye hazır' : 'Tamam')
+const remote = t => { const r = t?.remote?.find(r => r.status !== 'idle'); return r && `${r.who}: ${r.status === 'waiting' ? 'onay bekliyor' : 'çalışıyor'}` }
+export const STATUS = t => !t ? 'Arşivde' : { waiting: 'Seni bekliyor', running: 'Çalışıyor', error: 'Hata verdi', stopped: 'Durduruldu' }[t.status] || remote(t) || (t.unread ? 'İncelemeye hazır' : 'Tamam')
 export function Dot({ t }) {
-  const k = !t ? '' : t.status === 'waiting' ? 'waiting' : t.status === 'running' ? 'running' : t.status === 'error' ? 'error' : t.unread ? 'unread' : ''
+  const k = !t ? '' : t.status === 'waiting' ? 'waiting' : t.status === 'running' || t.remote?.some(r => r.status === 'running') ? 'running' : t.status === 'error' ? 'error' : t.unread ? 'unread' : ''
   return k ? <i className={'dot ' + k} title={STATUS(t)} /> : null
 }
 
@@ -91,10 +92,12 @@ function Permission({ p, thread, app }) {
     <div className="row end">{[...p.options].reverse().map(o => <button key={o.id} className={o.id === 'allow' || o.kind === 'allow_once' ? 'primary' : ''} onClick={() => app.call('answer', thread.id, p.id, o.id)}>{o.name}</button>)}</div></div>
 }
 
+const fresh = new Set()
 export function AgentPicker({ app, value, onChange }) {
   const { accounts, models, usage } = app.state, list = models[value.accountId], acc = accounts.find(a => a.id === value.accountId)
   const [loading, setLoading] = useState(false), [q, setQ] = useState('')
-  const load = async id => { if (models[id] || loading) return; setLoading(true); await app.call('loadModels', id); setLoading(false) }
+  // Liste her açılışta bir kez tazelenir: CLI güncellenince yeni modeller görünsün
+  const load = async id => { if (fresh.has(id) || loading) return; fresh.add(id); setLoading(true); if (await app.call('loadModels', id) === false) fresh.delete(id); setLoading(false) }
   const left = a => { const m = Math.max(...(usage[a.id]?.rows || []).filter(r => r.used != null && !r.text && !r.label.startsWith('Claude/GPT')).map(r => r.used)); return Number.isFinite(m) ? `%${100 - m} kaldı` : '' }
   const name = list?.find(m => m.id === value.model)?.name || value.model || 'Varsayılan'
   return <Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<><Logo kind={brand(acc)} size={15} /><span className="cut">{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></span><ChevronDown size={14} /></>}>{close => <>
@@ -120,26 +123,26 @@ export function Composer({ id, hint, autoFocus = true, busy, onSend, onStop, chi
 const SOURCES = { 'claude-code': 'claude', 'claude-web': 'claude', antigravity: 'agy', gemini: 'gemini' }
 function Speaker({ it, app, thread }) {
   const a = app.state.accounts.find(a => a.name === it.by), model = it.model && app.state.models[a?.id]?.find(m => m.id === it.model)?.name
-  const kind = brand(a) || SOURCES[thread.source]
-  return <div className="speaker"><Logo kind={kind} size={18} /><b>{it.by || { claude: 'Claude', agy: 'Antigravity', gemini: 'Gemini' }[kind] || 'Ajan'}</b>{model && <small>{model}</small>}</div>
+  const kind = it.brand || brand(a) || SOURCES[thread.source]
+  return <div className="speaker"><Logo kind={kind} size={18} /><b>{it.by || { claude: 'Claude', agy: 'Antigravity', gemini: 'Gemini' }[kind] || 'Ajan'}</b>{it.who && <small>{it.who}</small>}{model && <small>{model}</small>}</div>
 }
 
 export function Chat({ app, thread, items, live, hint, empty }) {
   const [shown, setShown] = useState(PAGE), [far, setFar] = useState(false)
   const box = useRef(), stick = useRef(true)
-  const draft = useDeferredValue(live), pending = app.state.pending[thread.id] || [], busy = thread.status === 'running'
+  const draft = useDeferredValue(live), pending = app.state.pending[thread.id] || [], busy = thread.status === 'running', others = thread.remote || []
   const blocks = useMemo(() => {
-    const out = []; let agent = false
+    const out = []; let agent = false, who
     for (const it of items?.slice(-shown) || []) {
       const step = it.kind === 'tool' || it.kind === 'thought', mine = step || it.kind === 'assistant'
-      if (mine && !agent) out.push({ id: it.id + '-by', speaker: it })
-      if (mine || ['user', 'report'].includes(it.kind)) agent = mine
+      if (mine && (!agent || who !== it.who)) out.push({ id: it.id + '-by', speaker: it })
+      if (mine || ['user', 'report'].includes(it.kind)) { agent = mine; who = it.who }
       if (step && out.at(-1)?.steps) out.at(-1).steps.push(it); else out.push(step ? { id: it.id, steps: [it] } : { id: it.id, it })
     }
     return out
   }, [items, shown])
   const down = () => { box.current.scrollTop = box.current.scrollHeight }
-  useLayoutEffect(() => { if (stick.current) down() }, [items, draft, pending.length, thread.queue?.length])
+  useLayoutEffect(() => { if (stick.current) down() }, [items, draft, pending.length, thread.queue?.length, others.length])
   const api = app.state.accounts.find(a => a.id === thread.accountId)?.provider === 'api', [mode, , ModeIcon] = MODES[thread.mode] || MODES.default
   const running = blocks.at(-1)?.steps?.some(s => s.status === 'running')
   return <div className="chat">
@@ -150,6 +153,8 @@ export function Chat({ app, thread, items, live, hint, empty }) {
       {draft?.text && (draft.kind === 'assistant' ? <div className="assistant"><Markdown text={draft.text} /></div> : <div className="pre dim thinking">{draft.text.slice(-400)}</div>)}
       {pending.map(p => <Permission key={p.id} p={p} thread={thread} app={app} />)}
       {busy && !running && !draft?.text && <div className="shine">Çalışıyor…</div>}
+      {others.filter(r => r.status !== 'idle').map((r, i) => <div className={r.status === 'running' ? 'shine' : 'dim'} key={i}>{r.who} · {r.agent || 'Ajan'} {r.status === 'running' ? 'çalışıyor…' : 'için onay bekleniyor'}</div>)}
+      {others.flatMap(r => r.queue.map((q, i) => <div className="user peer queued" key={r.who + i}><small>{r.who} · sırada</small><div className="pre">{q}</div></div>))}
       {thread.queue?.filter(m => m.kind === 'user').map((m, i) => <div className="user queued" key={i}><small>Sırada</small><div className="pre">{m.text.slice(0, 500)}</div></div>)}
     </div></div>
     <div className="col dock">{far && <button className="jump" aria-label="En alta in" onClick={down}><ChevronDown size={18} /></button>}

@@ -35,6 +35,34 @@ export function NewProject({ app, onClose }) {
     <div className="row end"><button type="button" onClick={onClose}>Vazgeç</button><button className="primary" disabled={!v.name.trim() || !v.path}>Oluştur</button></div></form></Dialog>
 }
 
+const MyName = ({ app }) => <Field label="Adın (ortağın bunu görür)"><input className="text" defaultValue={app.state.settings.myName} onBlur={e => e.target.value.trim() && e.target.value !== app.state.settings.myName && app.call('setMyName', e.target.value)} /></Field>
+
+export function Share({ app, project, onClose }) {
+  const [code, setCode] = useState(null), on = app.state.people[project.id], n = app.kids(project).length
+  const open = () => app.call('shareProject', project.id).then(c => c && setCode(c))
+  useEffect(() => { if (on) open() }, [])
+  return <Dialog title="Birlikte çalış" onClose={onClose}><MyName app={app} />
+    {!code ? <><p>Katılan kişi bu projenin talimatını, hafızasını ve tüm sohbetlerini görür (koordinatör ve {n} thread). Herkes kendi bilgisayarında, kendi hesabıyla çalışır.</p>
+      <p className="dim">Dosyalar paylaşılmaz. Aynı kod üzerinde çalışacaksanız klasör ikinizde de aynı git deposu olsun.</p>
+      <div className="row end"><button onClick={onClose}>Vazgeç</button><button className="primary" onClick={open}>Davet kodu oluştur</button></div></>
+      : <><Field label="Davet kodu"><code className="path">{code}</code></Field>
+        <p className="dim">Kodu bilen herkes projeyi görebilir; yalnızca güvendiğin kişiye gönder. Karşı taraf S'te “Davetle katıl” der. Eşitleme ikinizin de S'i açıkken olur.</p>
+        <div className="row end"><button onClick={async () => { await app.call('unshareProject', project.id); app.toast('Paylaşım bu bilgisayarda durdu.'); onClose() }}>Paylaşımı durdur</button>
+          <button className="primary" onClick={async () => { await navigator.clipboard.writeText(code); app.toast('Davet kodu kopyalandı.') }}>Kodu kopyala</button></div></>}</Dialog>
+}
+
+export function Join({ app, onClose }) {
+  const [code, setCode] = useState(''), [dir, setDir] = useState('')
+  return <Dialog title="Davetle katıl" onClose={onClose}><form onSubmit={async e => {
+    e.preventDefault()
+    const p = await app.call('joinProject', { code, path: dir })
+    if (p) { app.open(p.coordId); app.toast('Katıldın. Ortağın çevrimiçiyse sohbetler birazdan gelir.'); onClose() }
+  }}><Field label="Davet kodu"><input className="text" autoComplete="off" spellCheck={false} value={code} placeholder="S-…" onChange={e => setCode(e.target.value)} /></Field>
+    <Field label="Projenin bu bilgisayardaki klasörü"><div className="row"><span className="grow path">{dir ? short(dir, app.state.home) : 'Seçilmedi'}</span><button type="button" onClick={async () => { const p = await window.s.pick('folder'); if (p) setDir(p) }}>Klasör seç</button></div></Field>
+    <MyName app={app} />
+    <div className="row end"><button type="button" onClick={onClose}>Vazgeç</button><button className="primary" disabled={!code.trim() || !dir}>Katıl</button></div></form></Dialog>
+}
+
 const SRC = { 'claude-code': 'Claude Code', 'claude-web': 'Claude', antigravity: 'Antigravity', gemini: 'Gemini' }
 export function Import({ app, onClose, projectId }) {
   const [list, setList] = useState(null), [sel, setSel] = useState(new Set()), [q, setQ] = useState(''), [src, setSrc] = useState(''), [busy, setBusy] = useState(false)

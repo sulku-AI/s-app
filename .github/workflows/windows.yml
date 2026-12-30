@@ -1,5 +1,9 @@
 name: Windows
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      davet: { description: Başka bilgisayardaki deneme projesinin davet kodu, required: false }
 permissions: { contents: read }
 jobs:
   dene:
@@ -13,6 +17,7 @@ jobs:
       - run: npm test
       - name: Uygulamayı aç
         shell: pwsh
+        env: { DAVET: '${{ inputs.davet }}' }
         run: |
           npm run build
           node test/windows-ac.mjs

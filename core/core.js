@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import net from 'node:net'
+import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
@@ -10,6 +11,7 @@ import * as acc from './accounts.js'
 import { listConversations, readConversation, defaultArchives, liveSources, liveFolder } from './import.js'
 import { listSkills, addSkill } from './skills.js'
 import { backup, driveFolder } from './backup.js'
+import { openShares, decodeInvite } from './share.js'
 
 const AUTO_TURNS = 25 // kullanıcı yazmadan koordinatörün art arda en fazla kaç tur dönebileceği
 const GEMINI_THREADS = 5 // Gemini uygulamasının aynı anda çalıştırabileceği thread
@@ -32,7 +34,8 @@ const COORD = `Bu projenin koordinatörüsün. Kullanıcı seninle konuşur, iş
 const WORKER = `Bir projenin thread'isin: tek bir işi baştan sona yaparsın. Son mesajın rapor olarak koordinatöre gider; ne yaptığını, nasıl doğruladığını ve açık kalanları kısaca yaz.`
 
 export function createCore({ dataDir, home, env = process.env, node = process.execPath, nodeEnv = {}, opencode = 'opencode',
-  encrypt = null, decrypt = null, open = {}, waitMs = 20_000, noticeMs = 45_000 }) {
+  encrypt = null, decrypt = null, open = {}, waitMs = 20_000, noticeMs = 45_000,
+  openSwarm = async () => new (await import('hyperswarm')).default() }) {
   const store = openStore(dataDir), { state } = store
   // Windows'ta soket dosyası yok; veri klasörüne özgü adlandırılmış kanal kullanılır
   const sock = WIN ? `\\\\.\\pipe\\s-${createHash('sha256').update(path.resolve(dataDir).toLowerCase()).digest('hex').slice(0, 24)}` : path.join(dataDir, 's.sock')
@@ -49,9 +52,11 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const account = id => state.accounts.find(a => a.id === id) || fail('Hesap bulunamadı')
   function fail(m) { throw new Error(m) }
 
-  const snapshot = () => ({ ...state, home, dataDir, pending: Object.fromEntries(pending), models, geminiCommand: WIN ? null : path.join(home, '.s', 'gemini-mcp'), usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
-  const changed = () => { store.save(); bus.emit('event', { type: 'state', state: snapshot() }) }
-  const add = (threadId, item) => { const it = store.append(threadId, item); bus.emit('event', { type: 'item', threadId, item: it }); return it }
+  const snapshot = () => ({ ...state, threads: state.threads.map(t => { const remote = shares.lives(t.id); return remote.length ? { ...t, remote } : t }), people: shares.people(), home, dataDir, pending: Object.fromEntries(pending), models, geminiCommand: WIN ? null : path.join(home, '.s', 'gemini-mcp'), usage: usageCache, apis: acc.API, autoFolder: driveFolder(home) })
+  const changed = () => { shares.tick(); store.save(); bus.emit('event', { type: 'state', state: snapshot() }) }
+  const add = (threadId, item) => { const it = store.append(threadId, item); bus.emit('event', { type: 'item', threadId, item: it }); shares.onItem(threadId, it); return it }
+  const shares = openShares({ store, dataDir, openSwarm, emit: e => bus.emit('event', e), changed: () => changed(), pump: t => pump(t), newThread: (...a) => newThread(...a) })
+  state.settings.myName ||= os.userInfo().username
 
   // Uygulama tur sürerken kapandıysa kilitli kalmasın
   for (const t of state.threads) if (t.status === 'running' || t.status === 'waiting') {
@@ -68,6 +73,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const system = t => {
     const p = project(t.projectId)
     return [t.role === 'coord' ? COORD : WORKER, `Proje: ${p.name}. Klasör: ${p.path}`,
+      shares.code(p) && 'Bu proje başka kişilerle ortak. Herkes kendi bilgisayarında, kendi ajanıyla çalışır; yalnızca sohbetler eşitlenir, dosyalar eşitlenmez. Geçmişte başka bilgisayarın yolları geçebilir. Orada yapılmış bir dosya değişikliğine dayanmadan önce burada olup olmadığına bak; yoksa kullanıcıya söyle.',
       p.instructions && `Proje talimatı:\n${p.instructions}`, p.memory?.length && `Proje hafızası:\n- ${p.memory.join('\n- ')}`].filter(Boolean).join('\n\n')
   }
 
@@ -97,8 +103,8 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   }
 
   function onAgent(t, a, e) {
-    if (e.type === 'delta') { if (t.status !== 'running' && t.status !== 'waiting') { t.status = 'running'; changed() } return bus.emit('event', { ...e, threadId: t.id }) }
-    if (e.type === 'item') { add(t.id, { ...e.item, by: a.name, model: t.model }); return }
+    if (e.type === 'delta') { if (t.status !== 'running' && t.status !== 'waiting') { t.status = 'running'; changed() } shares.onDelta(t.id, e); return bus.emit('event', { ...e, threadId: t.id }) }
+    if (e.type === 'item') { add(t.id, { ...e.item, by: a.name, brand: a.api || a.provider, model: t.model }); return }
     if (e.type === 'session') { t.native = { ...t.native, [a.id]: { id: e.sessionId } }; return changed() }
     if (e.type === 'models') { if (e.models.length) models[a.id] = e.models; return changed() }
     if (e.type === 'permission') {
@@ -162,6 +168,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
 
   function pump(t) {
     if (!t.queue?.length || t.status === 'running' || t.status === 'waiting') return
+    if (shares.busy(t.id)) return // ortak yazdı, ajanı çalışıyor: bitince sıra bize gelir
     const batch = t.queue
     if (batch.some(m => m.kind === 'user')) t.auto = 0
     else if (t.role === 'coord' && (t.auto = (t.auto || 0) + 1) > AUTO_TURNS) {
@@ -173,16 +180,18 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     for (const m of batch) add(t.id, m)
     t.status = 'running'
     changed()
-    try { session(t).send(handoff(t, before) + batch.map(m => m.text).join('\n\n')) }
+    const past = handoff(t, before)
+    delete t.late
+    try { session(t).send(past + batch.map(m => m.text).join('\n\n')) }
     catch (e) { live.delete(t.id); endTurn(t, e.message) }
   }
 
   // Bu hesabın görmediği geçmişi metin olarak aktarır
   function handoff(t, items) {
     const seen = items.findIndex(i => i.id === t.seen?.[t.accountId])
-    const missed = items.slice(seen + 1).filter(i => NAMES[i.kind] || i.kind === 'tool')
+    const missed = items.filter((i, k) => (k > seen || t.late?.includes(i.id)) && (NAMES[i.kind] || i.kind === 'tool'))
     if (!missed.length) return ''
-    const text = missed.map(i => i.kind === 'tool' ? `[Araç] ${i.name}: ${i.title}` : `[${NAMES[i.kind]}] ${i.text}`).join('\n\n')
+    const text = missed.map(i => i.kind === 'tool' ? `[Araç] ${i.name}: ${i.title}` : `[${NAMES[i.kind]}${i.who ? `, ${i.who}` : ''}] ${i.text}`).join('\n\n')
     let head = ''
     if (text.length > HANDOFF) {
       const f = path.join(dataDir, 'gecmis', `${t.id}.md`)
@@ -190,7 +199,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       fs.writeFileSync(f, text, { mode: 0o600 })
       head = `(Yalnızca son kısım aşağıda. Tamamı gerekirse: ${f})\n…`
     }
-    return `<onceki_konusma>\nBu konuşma başka bir ajanla sürdü. Geçmiş bilgi olarak oku, kaldığı yerden devam et.\n${head}${text.slice(-HANDOFF)}\n</onceki_konusma>\n\n`
+    return `<onceki_konusma>\nBu konuşma başka bir ajanla${missed.some(i => i.who) ? ' ya da projenin ortağıyla' : ''} sürdü. Geçmiş bilgi olarak oku, kaldığı yerden devam et.\n${head}${text.slice(-HANDOFF)}\n</onceki_konusma>\n\n`
   }
 
   function newThread(projectId, { title = 'Yeni thread', accountId, model, role = 'thread', mode, ...rest } = {}) {
@@ -409,6 +418,22 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     updateProject(id, { name, instructions, memory }) { Object.assign(project(id), Object.fromEntries(Object.entries({ name, instructions, memory }).filter(([, v]) => v !== undefined))); changed() },
     // Yalnızca listeden kalkar: kayıtlar ve klasör yerinde durur
     archiveProject(id, archived = true) { project(id).archived = archived; if (archived) for (const t of state.threads) if (t.projectId === id) api.stop(t.id); changed() },
+    // ---- ortak proje ----
+    shareProject(id) { const p = project(id); if (p.archived) fail('Bu proje arşivde'); shares.start(p); return shares.code(p) },
+    unshareProject(id) { shares.stop(project(id)) },
+    setMyName(name) { if (!name?.trim()) fail('Ad gerekli'); state.settings.myName = name.trim().slice(0, 60); changed() },
+    joinProject({ code, path: dir }) {
+      const { key, coordId } = decodeInvite(code)
+      if (shares.has(key)) fail('Bu proje zaten burada.')
+      const old = state.threads.find(t => t.id === coordId) // daha önce ayrıldığı projeye dönüyor
+      if (old) { const p = project(old.projectId); p.archived = false; shares.stop(p); shares.start(p, key); return p }
+      if (!fs.statSync(dir || '', { throwIfNoEntry: false })?.isDirectory()) fail('Klasör bulunamadı')
+      const p = { id: randomUUID(), name: 'Ortak proje', path: dir, instructions: '', memory: [], createdAt: new Date().toISOString(), coordId }
+      state.projects.push(p)
+      newThread(p.id, { title: 'Koordinatör', role: 'coord', id: coordId })
+      shares.start(p, key)
+      return p
+    },
     createThread(projectId, o) { const t = newThread(projectId, o); changed(); return t },
     updateThread(id, { title, archived }) { const t = thread(id); if (title) t.title = title; if (archived !== undefined) { t.archived = archived; if (archived) api.stop(id) } changed() },
     send(id, text) {
@@ -525,7 +550,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     call: async (method, ...args) => Object.hasOwn(api, method) ? api[method](...args) : fail('Bilinmeyen çağrı'),
     // Kapanışta kalan sıra ve raporlar state.json'da durur; açılışta sürdürülür
     sync,
-    resume() { syncLoop(); for (const t of state.threads) if (t.status === 'idle') pump(t) },
-    close() { closed = true; clearTimeout(syncTimer); clearInterval(counter); server.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
+    resume() { shares.tick(); syncLoop(); for (const t of state.threads) if (t.status === 'idle') pump(t) },
+    close() { closed = true; clearTimeout(syncTimer); clearInterval(counter); server.close(); shares.close(); for (const b of live.values()) { clearTimeout(b.timer); b.session?.close() }; live.clear(); store.save() },
   }
 }

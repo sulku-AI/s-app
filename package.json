@@ -6,6 +6,7 @@
   "type": "module",
   "main": "main/main.js",
   "dependencies": {
+    "hyperswarm": "^4.17.2",
     "opencode-ai": "^1.19.6"
   },
   "devDependencies": {

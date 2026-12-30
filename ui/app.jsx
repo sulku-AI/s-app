@@ -1,9 +1,9 @@
 import './style.css'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Archive, ArrowDownToLine, ChevronDown, Folder, FolderPlus, House, PanelRight, Plus, Settings as Gear, X } from 'lucide-react'
+import { Archive, ArrowDownToLine, ChevronDown, Folder, FolderPlus, House, PanelRight, Plus, Settings as Gear, UserPlus, Users, X } from 'lucide-react'
 import { Chat, Composer, Dot, STATUS } from './chat.jsx'
-import { Import, NewProject, Settings } from './dialogs.jsx'
+import { Import, Join, NewProject, Settings, Share } from './dialogs.jsx'
 import { Logo, Menu, brand } from './kit.jsx'
 import { Limits } from './limits.jsx'
 
@@ -20,9 +20,10 @@ function App() {
     return window.s.on(e => {
       if (e.type === 'state') return setState(e.state)
       if (e.type === 'delta') return setLive(l => { const o = l[e.threadId]; return { ...l, [e.threadId]: { kind: e.kind, text: (o?.kind === e.kind ? o.text : '') + e.text } } })
-      if (e.type === 'item') {
+      if (e.type === 'clear') return setLive(l => ({ ...l, [e.threadId]: null }))
+      if (e.type === 'item' || e.type === 'items') {
         setLive(l => l[e.threadId] ? { ...l, [e.threadId]: null } : l)
-        setItems(m => { const a = m[e.threadId]; if (!a) return m; const i = a.findIndex(x => x.id === e.item.id); return { ...m, [e.threadId]: i < 0 ? [...a, e.item] : a.with(i, e.item) } })
+        setItems(m => { const a = m[e.threadId]; if (!a) return m; const by = new Map(a.map(x => [x.id, x])); for (const x of e.items || [e.item]) by.set(x.id, x); return { ...m, [e.threadId]: [...by.values()] } })
       }
     })
   }, [])
@@ -49,11 +50,12 @@ function App() {
     <nav><div className="drag" /><div className="navs">
       <button className={project ? '' : 'on'} onClick={() => setCur(null)}><House size={17} />Ana sayfa</button>
       <button onClick={() => setDialog('new')}><FolderPlus size={17} />Yeni proje</button>
-      <button onClick={() => setDialog('import')}><ArrowDownToLine size={17} />Sohbet taşı</button></div>
+      <button onClick={() => setDialog('import')}><ArrowDownToLine size={17} />Sohbet taşı</button>
+      <button onClick={() => setDialog('join')}><Users size={17} />Davetle katıl</button></div>
       <h4>Projeler</h4>
       <div className="tree">{projects.map(p => { const c = state.threads.find(t => t.id === p.coordId); return <div key={p.id} className={project?.id === p.id ? 'open' : ''}>
         <button className={'proj' + (cur === p.coordId ? ' on' : '')} onClick={() => setCur(p.coordId)}><Folder size={17} /><span className="cut grow">{p.name}</span><Dot t={c} /></button>
-        <div className="kids">{(project?.id === p.id ? kids(p) : kids(p).filter(t => t.status === 'waiting' || t.status === 'running' || t.unread)).slice(0, 40).map(t => <button key={t.id} className={'thr' + (cur === t.id ? ' on' : '')} onClick={() => setCur(t.id)}><span className="cut grow">{t.title}</span><Dot t={t} /></button>)}</div></div> })}
+        <div className="kids">{(project?.id === p.id ? kids(p) : kids(p).filter(t => t.status === 'waiting' || t.remote || t.status === 'running' || t.unread)).slice(0, 40).map(t => <button key={t.id} className={'thr' + (cur === t.id ? ' on' : '')} onClick={() => setCur(t.id)}><span className="cut grow">{t.title}</span><Dot t={t} /></button>)}</div></div> })}
         {!projects.length && <p className="dim">Projelerin burada durur.</p>}</div>
       <div className="navs"><button onClick={() => setDialog('settings')}><Gear size={17} />Ayarlar</button></div></nav>
     <main>
@@ -66,6 +68,8 @@ function App() {
         {pane && <Overview key={project.id} app={app} project={project} threads={kids(project)} cur={cur} />}</>}</div></main>
     {dialog === 'new' && <NewProject app={app} onClose={() => setDialog(null)} />}
     {dialog === 'import' && <Import app={app} projectId={project?.id} onClose={() => setDialog(null)} />}
+    {dialog === 'join' && <Join app={app} onClose={() => setDialog(null)} />}
+    {dialog === 'share' && project && <Share app={app} project={project} onClose={() => setDialog(null)} />}
     {dialog === 'settings' && <Settings app={app} onClose={() => setDialog(null)} />}
     {msg && <div popover="manual" ref={e => e?.showPopover()} key={msg.text} className={'toast' + (msg.error ? ' error' : '')} role="status">{msg.text}</div>}
   </div>
@@ -92,11 +96,14 @@ function Home({ app }) {
 
 function Overview({ app, project, threads, cur }) {
   const [tab, setTab] = useState('o'), [arch, setArch] = useState(false)
-  const groups = [['Seni bekliyor', t => t.status === 'waiting' || t.status === 'error'], ['Çalışıyor', t => t.status === 'running'], ['İncelemeye hazır', t => t.unread], ['Tamamlananlar', () => true]]
+  const groups = [['Seni bekliyor', t => t.status === 'waiting' || t.status === 'error'], ['Çalışıyor', t => t.status === 'running' || t.remote?.some(r => r.status === 'running')], ['İncelemeye hazır', t => t.unread], ['Tamamlananlar', () => true]]
+  const people = app.state.people[project.id]
   const left = new Set(threads), save = v => app.call('updateProject', project.id, v)
   return <aside><div className="tabs" role="tablist"><button role="tab" aria-selected={tab === 'o'} onClick={() => setTab('o')}>Genel bakış</button><button role="tab" aria-selected={tab === 'c'} onClick={() => setTab('c')}>Bağlam</button></div>
     {tab === 'o' ? <>
       {groups.map(([n, f]) => { const l = [...left].filter(f); l.forEach(t => left.delete(t)); return !!l.length && <section key={n}><h4>{n}<small>{l.length}</small></h4>{l.map(t => { const a = app.state.accounts.find(a => a.id === t.accountId); return <button key={t.id} className={'item' + (t.id === cur ? ' on' : '')} onClick={() => app.open(t.id)}><Logo kind={brand(a)} size={17} /><span className="grow"><b className="cut">{t.title}</b><small>{STATUS(t)}</small></span><Dot t={t} /></button> })}</section> })}
+      {people && <section><h4>Birlikte çalışanlar</h4>{people.map((n, i) => <div className="person" key={i}><i className="dot on" /><span className="cut">{n}</span><small>çevrimiçi</small></div>)}{!people.length && <p className="dim">Şu an başka kimse bağlı değil. Yazdıkların bağlanınca gider.</p>}</section>}
+      <button className="add" onClick={() => app.dialog('share')}><UserPlus size={16} />{people ? 'Davet ve paylaşım' : 'Birlikte çalış'}</button>
       {!threads.length && <p className="dim">Koordinatör iş başlattıkça thread'ler burada görünür.</p>}
       <button className="add" onClick={async () => { const t = await app.call('createThread', project.id); if (t) app.open(t.id) }}><Plus size={16} />Yeni thread</button>
     </> : <>
