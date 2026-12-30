@@ -9,6 +9,8 @@ import { createCore } from '../core/core.js'
 const root = path.join(import.meta.dirname, '..'), home = os.homedir(), WIN = process.platform === 'win32'
 const page = pathToFileURL(path.join(root, 'ui/index.html')).href
 if (process.env.S_DATA_DIR) app.setPath('userData', process.env.S_DATA_DIR)
+const HIDDEN = !!process.env.S_HIDDEN // denemeler ekranı çalmasın
+if (HIDDEN && process.platform === 'darwin') app.setActivationPolicy('prohibited')
 if (WIN) app.setAppUserModelId('local.s.app') // bildirimler için gerekli
 if (!app.requestSingleInstanceLock()) app.exit()
 
@@ -25,7 +27,7 @@ function shellPath() {
 let win, core, tray
 function createWindow() {
   win = new BrowserWindow({
-    width: 1320, height: 860, minWidth: 820, minHeight: 560, title: 'S',
+    width: 1320, height: 860, minWidth: 820, minHeight: 560, title: 'S', show: !HIDDEN,
     ...(WIN ? { icon: path.join(root, 'assets/icon.ico'), autoHideMenuBar: true } : { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } }),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#181b24' : '#e8ecf5',
     webPreferences: { preload: path.join(root, 'main/preload.cjs'), sandbox: true, contextIsolation: true },

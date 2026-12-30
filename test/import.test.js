@@ -7,7 +7,8 @@ import { join, dirname } from 'node:path';
 import { defaultArchives, listConversations, readConversation } from '../core/import.js';
 import { DatabaseSync } from 'node:sqlite';
 
-const ZIP = process.platform === 'win32' ? [`${process.env.SystemRoot}\\System32\\tar.exe`, ['-a', '-cf']] : ['/usr/bin/zip', ['-qr']];
+const WIN = process.platform === 'win32';
+const ZIP = WIN ? [`${process.env.SystemRoot}\\System32\\tar.exe`, ['-a', '-cf']] : ['/usr/bin/zip', ['-qr']];
 
 const home = mkdtempSync(join(tmpdir(), 'imp-'));
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -39,7 +40,7 @@ test('all sources, complete text, ids round-trip', async () => {
     msg('user', [{ type: 'tool_result', tool_use_id: 't1', content: 'y'.repeat(5000), is_error: true }]),
   ]));
   put('.claude/projects/-w-demo/s2.jsonl', jsonl([msg('assistant', 'nobody asked')]));
-  put((process.platform === 'win32' ? 'AppData/Roaming' : 'Library/Application Support') + '/Claude/claude-code-sessions/a/b/local_1.json', JSON.stringify({ cliSessionId: 's1', title: 'Desktop title' }));
+  put((WIN ? 'AppData/Roaming' : 'Library/Application Support') + '/Claude/claude-code-sessions/a/b/local_1.json', JSON.stringify({ cliSessionId: 's1', title: 'Desktop title' }));
 
   const log = (id, rows) => put(`.gemini/antigravity/brain/${id}/.system_generated/logs/transcript_full.jsonl`, jsonl(rows));
   const turn = [
@@ -52,7 +53,7 @@ test('all sources, complete text, ids round-trip', async () => {
   log('child', turn);
   const db = new DatabaseSync(join(home, '.gemini/antigravity/conversation_summaries.db'));
   db.exec(`create table conversation_summaries(conversation_id,title,workspace_uris,parent_conversation_id);
-     insert into conversation_summaries values('main','Agy title','["file:///w/agy%20app"]',''),('child','c','','main');`);
+     insert into conversation_summaries values('main','Agy title','["file:///${WIN ? 'c%3A/' : ''}w/agy%20app"]',''),('child','c','','main');`);
   db.close();
 
   const takeout = [{ header: 'Gemini Apps', time: at(4), title: 'Prompted merhaba', safeHtmlItem: [{ html: `<p>selam</p>${long}` }], details: [{ url: 'https://gemini.google.com/app/abcdef123456' }] }];
@@ -86,7 +87,7 @@ test('all sources, complete text, ids round-trip', async () => {
 
   const agy = read.antigravity;
   assert.equal(agy.conv.title, 'Agy title');
-  assert.equal(agy.conv.cwd, '/w/agy app');
+  assert.equal(agy.conv.cwd, WIN ? 'c:\\w\\agy app' : '/w/agy app');
   assert.deepEqual(agy.items.map((i) => [i.kind, i.text || i.output]), [['user', 'do it'], ['tool', 'file body'], ['assistant', 'done']]);
 
   assert.equal(read.gemini.items[0].text, 'merhaba');
