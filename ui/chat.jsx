@@ -2,7 +2,7 @@ import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, us
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
-import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine, Sparkles } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine, Sparkles, Layers } from 'lucide-react'
 import { Detail, Logo, Menu, brand, describe, kindInfo, summarize } from './kit.jsx'
 
 export const MODES = {
@@ -186,6 +186,7 @@ export function Chat({ app, thread, items, live, hint, empty }) {
     <div className="col dock">{far && <button className="jump" aria-label="En alta in" onClick={down}><ChevronDown size={18} /></button>}
       <Composer key={thread.id} id={thread.id} hint={hint} busy={busy || thread.status === 'waiting'} onSend={t => { stick.current = true; return app.call('send', thread.id, t) }} onStop={() => app.call('stop', thread.id)}>
         <Menu title="İzin düzeyi" label={<><ModeIcon size={15} /><span>{mode}</span><ChevronDown size={14} /></>}>{close => Object.entries(MODES).filter(([k]) => !api || k === 'default' || k === 'plan').map(([k, [n, d, I]]) => <button type="button" key={k} aria-pressed={k === thread.mode} onClick={() => { app.call('setAgent', thread.id, { mode: k }); close() }}><I size={16} /><span className="grow">{n}<small>{d}</small></span>{k === thread.mode && <Check size={15} />}</button>)}</Menu>
+        <button type="button" className={'chip' + (thread.ultra ? ' on' : '')} aria-pressed={!!thread.ultra} title="Ultracode: işi aşamalara böler, paralel yardımcılar kullanır ve sonucu ayrıca doğrulatır. Her modelle çalışır, limiti daha hızlı harcar." onClick={() => app.call('setAgent', thread.id, { ultra: !thread.ultra })}><Layers size={15} /><span>Ultracode</span></button>
         <span className="grow" /><AgentPicker app={app} value={thread} onChange={v => app.call('setAgent', thread.id, v)} />
       </Composer></div>
   </div>
