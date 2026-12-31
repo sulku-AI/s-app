@@ -82,7 +82,7 @@ export function openClaude({ bin = 'claude', env, account, cwd, model, effort, m
   }
 
   const ready = control({ subtype: 'initialize' }).then(r =>
-    onEvent({ type: 'models', models: (r.models || []).map(m => ({ id: m.value, name: m.displayName || m.value, efforts: m.supportedEffortLevels || [] })) }))
+    onEvent({ type: 'models', models: (r.models || []).map(m => ({ id: m.value, name: m.displayName || m.value, about: m.description, efforts: m.supportedEffortLevels || [] })) }))
   ready.catch(() => {})
 
   return {

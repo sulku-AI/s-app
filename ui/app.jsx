@@ -111,6 +111,7 @@ function Overview({ app, project, threads, cur }) {
       <h4>Talimat</h4><textarea rows={5} aria-label="Talimat" defaultValue={project.instructions} placeholder="Her thread bunu görür" onBlur={e => e.target.value !== project.instructions && save({ instructions: e.target.value })} />
       <h4>Hafıza</h4>{project.memory.map((m, i) => <div className="row mem" key={m + i}><span className="grow">{m}</span><button className="icon" aria-label="Hafızadan sil" onClick={() => save({ memory: project.memory.filter((_, j) => j !== i) })}><X size={14} /></button></div>)}
       {!project.memory.length && <p className="dim">Koordinatör kalıcı kararları buraya yazar.</p>}
+      {project.rules?.length > 0 && <><h4>İş paylaşımı</h4>{project.rules.map((r, i) => <div className="row mem" key={r.text + i}><span className="grow">{r.text}</span><button className="icon" aria-label="İş paylaşımından sil" onClick={() => save({ rules: project.rules.filter((_, j) => j !== i) })}><X size={14} /></button></div>)}</>}
       <h4>Proje</h4>{arch ? <div className="card"><p>Proje listeden kalkar. Dosyaların ve konuşma kayıtların silinmez.</p><div className="row"><button onClick={() => setArch(false)}>Vazgeç</button><button onClick={() => app.call('archiveProject', project.id)}>Listeden kaldır</button></div></div> : <button onClick={() => setArch(true)}>Projeyi arşivle</button>}
     </>}</aside>
 }

@@ -2,7 +2,7 @@ import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, us
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
-import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine, Sparkles } from 'lucide-react'
 import { Detail, Logo, Menu, brand, describe, kindInfo, summarize } from './kit.jsx'
 
 export const MODES = {
@@ -93,6 +93,24 @@ function Permission({ p, thread, app }) {
 }
 
 const EFFORTS = { none: 'Kapalı', minimal: 'En az', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' }
+const Pick = ({ a, name, effort, note, why }) => <><Logo kind={brand(a)} size={18} /><span className="grow"><b>{name}</b><small>{[a?.name, effort && `${EFFORTS[effort] || effort} effort`, note].filter(Boolean).join(' · ')}</small>{why && <span>{why}</span>}</span></>
+const ASK = '@S model seçimi bekleyen işlere bak ve modellerini seç.'
+// Gemini iki öneri sundu ya da henüz sorulmadı: bekleyen mesaj seçimle birlikte gider
+function Choice({ app, thread }) {
+  const [busy, setBusy] = useState(false), { options } = thread.routing
+  const go = async i => { setBusy(true); await app.call('chooseRoute', thread.id, i); setBusy(false) }
+  if (!options) return <div className="card ask"><div className="row top"><Logo kind="gemini" size={18} /><div className="grow"><b>Modeli Gemini seçecek</b><div className="dim">Gemini uygulaması S'i dinliyorsa soruyu kendisi alır. Dinlemiyorsa mesajı kopyalayıp Gemini'ye yapıştır.</div></div></div>
+    <div className="row end"><button disabled={busy} onClick={() => go()}>Beklemeden gönder</button><button className="primary" onClick={async () => { await navigator.clipboard.writeText(ASK); app.toast('Kopyalandı. Gemini\'ye yapıştırıp gönder.'); window.s.gemini() }}>Kopyala ve Gemini'yi aç</button></div></div>
+  return <div className="card ask"><b>Bu işi hangisi yapsın?</b><div className="picks">{options.map((o, i) => <button key={i} disabled={busy} onClick={() => go(i)}>
+    <Pick a={app.state.accounts.find(a => a.id === o.accountId)} name={o.name} effort={o.effort} note={o.used != null && `limitin %${100 - o.used} kadarı duruyor`} why={o.why} /></button>)}</div></div>
+}
+function Offer({ app, project }) {
+  const o = project.offer, answer = yes => app.call('answerOffer', project.id, yes)
+  return <div className="card ask"><div className="row top"><Logo kind={brand(app.state.accounts.find(a => a.id === o.accountId))} size={18} /><div className="grow"><b>{o.work} işlerini {o.to} yapsın mı?</b>
+    <div className="dim">{o.from} limitinin %{o.used} kadarı gitti, orada %{o.free} duruyor. {o.why}</div></div></div>
+    <div className="row end"><button onClick={() => answer(false)}>Şimdi değil</button><button className="primary" onClick={() => answer(true)}>Bundan sonra böyle yap</button></div></div>
+}
+
 const fresh = new Set()
 export function AgentPicker({ app, value, onChange }) {
   const { accounts, models, usage } = app.state, list = models[value.accountId], acc = accounts.find(a => a.id === value.accountId)
@@ -103,13 +121,14 @@ export function AgentPicker({ app, value, onChange }) {
   const cur = list?.find(m => value.model ? m.id === value.model : m.id === 'default' || m.current)
   // Eski sürümün kaydettiği listede effort bilgisi yok: bir kez tazele
   useEffect(() => { if (list && !list.some(m => m.efforts)) load(value.accountId) }, [value.accountId])
-  const name = list?.find(m => m.id === value.model)?.name || value.model || 'Varsayılan'
-  return <><Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<><Logo kind={brand(acc)} size={15} /><span className="cut">{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></span><ChevronDown size={14} /></>}>{close => <>
-    <h5>Hesap</h5>{accounts.map(a => <button type="button" key={a.id} aria-pressed={a.id === value.accountId} onClick={() => { if (a.id !== value.accountId) { onChange({ accountId: a.id, model: null, effort: null }); load(a.id) } }}><Logo kind={brand(a)} /><span className="grow cut">{a.name}</span><small>{left(a)}</small>{a.id === value.accountId && <Check size={15} />}</button>)}
+  const name = list?.find(m => m.id === value.model)?.name || value.model || 'Varsayılan', ask = !!value.route
+  return <><Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<>{ask ? <Sparkles size={15} /> : <Logo kind={brand(acc)} size={15} />}<span className="cut">{ask ? 'Otomatik' : <>{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></>}</span><ChevronDown size={14} /></>}>{close => <>
+    {(ask || (app.state.settings.gemini && value.id)) && <button type="button" aria-pressed={ask} onClick={() => { onChange({ route: 'ask' }); close() }}><Sparkles size={16} /><span className="grow wrap">Otomatik<small>Sonraki mesajın modelini ve effort'unu Gemini uygulaması seçer</small></span>{ask && <Check size={15} />}</button>}
+    <h5>Hesap</h5>{accounts.map(a => <button type="button" key={a.id} aria-pressed={!ask && a.id === value.accountId} onClick={() => { if (ask || a.id !== value.accountId) { onChange({ accountId: a.id, model: null, effort: null }); load(a.id) } }}><Logo kind={brand(a)} /><span className="grow cut">{a.name}</span><small>{left(a)}</small>{!ask && a.id === value.accountId && <Check size={15} />}</button>)}
     <h5>Model</h5>{list?.length > 14 && <input className="text" type="search" placeholder="Model ara" aria-label="Model ara" value={q} onChange={e => setQ(e.target.value)} />}
-    <div className="models">{[{ id: null, name: 'Varsayılan' }, ...(list || [])].filter(m => m.id !== 'default' && (!q || m.name.toLowerCase().includes(q.toLowerCase()))).map(m => <button type="button" key={m.id} aria-pressed={m.id === (value.model || null)} onClick={() => { onChange({ model: m.id, ...(!m.efforts?.includes(value.effort) && { effort: null }) }); close() }}><span className="grow cut">{m.name}</span>{m.id === (value.model || null) && <Check size={15} />}</button>)}
+    <div className="models">{[{ id: null, name: 'Varsayılan' }, ...(list || [])].filter(m => m.id !== 'default' && (!q || m.name.toLowerCase().includes(q.toLowerCase()))).map(m => <button type="button" key={m.id} aria-pressed={!ask && m.id === (value.model || null)} onClick={() => { onChange({ model: m.id, ...(!m.efforts?.includes(value.effort) && { effort: null }) }); close() }}><span className="grow cut">{m.name}</span>{!ask && m.id === (value.model || null) && <Check size={15} />}</button>)}
       {loading && !list && <p className="dim">Modeller yükleniyor…</p>}</div></>}</Menu>
-    {cur?.efforts?.length > 0 && <Menu className="effort" title="Effort: modelin ne kadar düşüneceği" label={<><Gauge size={15} /><span>{EFFORTS[value.effort] || value.effort || 'Effort'}</span><ChevronDown size={14} /></>}>{close => <><h5>Effort</h5>{[null, ...cur.efforts].map(e => <button type="button" key={e} aria-pressed={e === (value.effort || null)} onClick={() => { onChange({ effort: e }); close() }}><span className="grow">{e ? EFFORTS[e] || e : 'Varsayılan'}{!e && cur.def && <small>{EFFORTS[cur.def] || cur.def}</small>}</span>{e === (value.effort || null) && <Check size={15} />}</button>)}<p className="dim">Yüksek düzey daha çok düşünür, limiti daha hızlı harcar.</p></>}</Menu>}</>
+    {!ask && cur?.efforts?.length > 0 && <Menu className="effort" title="Effort: modelin ne kadar düşüneceği" label={<><Gauge size={15} /><span>{EFFORTS[value.effort] || value.effort || 'Effort'}</span><ChevronDown size={14} /></>}>{close => <><h5>Effort</h5>{[null, ...cur.efforts].map(e => <button type="button" key={e} aria-pressed={e === (value.effort || null)} onClick={() => { onChange({ effort: e }); close() }}><span className="grow">{e ? EFFORTS[e] || e : 'Varsayılan'}{!e && cur.def && <small>{EFFORTS[cur.def] || cur.def}</small>}</span>{e === (value.effort || null) && <Check size={15} />}</button>)}<p className="dim">Yüksek düzey daha çok düşünür, limiti daha hızlı harcar.</p></>}</Menu>}</>
 }
 
 const drafts = new Map()
@@ -135,7 +154,7 @@ function Speaker({ it, app, thread }) {
 export function Chat({ app, thread, items, live, hint, empty }) {
   const [shown, setShown] = useState(PAGE), [far, setFar] = useState(false)
   const box = useRef(), stick = useRef(true)
-  const draft = useDeferredValue(live), pending = app.state.pending[thread.id] || [], busy = thread.status === 'running', others = thread.remote || []
+  const draft = useDeferredValue(live), pending = app.state.pending[thread.id] || [], busy = thread.status === 'running', others = thread.remote || [], project = app.state.projects.find(p => p.id === thread.projectId)
   const blocks = useMemo(() => {
     const out = []; let agent = false, who
     for (const it of items?.slice(-shown) || []) {
@@ -147,7 +166,7 @@ export function Chat({ app, thread, items, live, hint, empty }) {
     return out
   }, [items, shown])
   const down = () => { box.current.scrollTop = box.current.scrollHeight }
-  useLayoutEffect(() => { if (stick.current) down() }, [items, draft, pending.length, thread.queue?.length, others.length])
+  useLayoutEffect(() => { if (stick.current) down() }, [items, draft, pending.length, thread.queue?.length, others.length, thread.routing, project?.offer])
   const api = app.state.accounts.find(a => a.id === thread.accountId)?.provider === 'api', [mode, , ModeIcon] = MODES[thread.mode] || MODES.default
   const running = blocks.at(-1)?.steps?.some(s => s.status === 'running')
   return <div className="chat">
@@ -161,6 +180,8 @@ export function Chat({ app, thread, items, live, hint, empty }) {
       {others.filter(r => r.status !== 'idle').map((r, i) => <div className={r.status === 'running' ? 'shine' : 'dim'} key={i}>{r.who} · {r.agent || 'Ajan'} {r.status === 'running' ? 'çalışıyor…' : 'için onay bekleniyor'}</div>)}
       {others.flatMap(r => r.queue.map((q, i) => <div className="user peer queued" key={r.who + i}><small>{r.who} · sırada</small><div className="pre">{q}</div></div>))}
       {thread.queue?.filter(m => m.kind === 'user').map((m, i) => <div className="user queued" key={i}><small>Sırada</small><div className="pre">{m.text.slice(0, 500)}</div></div>)}
+      {thread.routing && <Choice app={app} thread={thread} />}
+      {project?.offer && <Offer app={app} project={project} />}
     </div></div>
     <div className="col dock">{far && <button className="jump" aria-label="En alta in" onClick={down}><ChevronDown size={18} /></button>}
       <Composer key={thread.id} id={thread.id} hint={hint} busy={busy || thread.status === 'waiting'} onSend={t => { stick.current = true; return app.call('send', thread.id, t) }} onStop={() => app.call('stop', thread.id)}>

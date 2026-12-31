@@ -55,6 +55,7 @@ app.whenReady().then(() => {
     return r.canceled ? null : r.filePaths[0]
   }))
   ipcMain.handle('reveal', only(p => fs.existsSync(p) && shell.showItemInFolder(p)))
+  ipcMain.handle('gemini', only(() => { shell.openPath('/Applications/Gemini.app') }))
   core.on(e => {
     if (e.type !== 'notice') return win?.webContents.send('event', e)
     const report = e.kind === 'report'

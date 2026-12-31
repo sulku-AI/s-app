@@ -12,6 +12,7 @@ import { listConversations, readConversation, defaultArchives, liveSources, live
 import { listSkills, addSkill } from './skills.js'
 import { backup, driveFolder } from './backup.js'
 import { openShares, decodeInvite } from './share.js'
+import { candidates, guide, pool, table, workload } from './route.js'
 
 const AUTO_TURNS = 25 // kullanıcı yazmadan koordinatörün art arda en fazla kaç tur dönebileceği
 const GEMINI_THREADS = 5 // Gemini uygulamasının aynı anda çalıştırabileceği thread
@@ -19,6 +20,8 @@ const GEMINI_WAITS = 30 // raporsuz art arda bekleme; her bekleme Gemini kotası
 const HANDOFF = 30_000
 const IDLE = 10 * 60_000
 const SYNC = 3000
+const STALE = 5 * 60_000 // seçimden önce bundan eski limitler tazelenir
+const OFFER = { used: 50, gap: 25 } // havuz yarılanmışsa ve başka havuz en az bu kadar daha boşsa öner
 const WIN = process.platform === 'win32'
 const AGY_MODES = { default: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' }
 const NAMES = { user: 'Kullanıcı', assistant: 'Ajan', report: 'Thread raporu', note: 'Not' }
@@ -35,6 +38,7 @@ const WORKER = `Bir projenin thread'isin: tek bir işi baştan sona yaparsın. S
 
 export function createCore({ dataDir, home, env = process.env, node = process.execPath, nodeEnv = {}, opencode = 'opencode',
   encrypt = null, decrypt = null, open = {}, waitMs = 20_000, noticeMs = 45_000,
+  readUsage = open.claude ? null : acc.usage, refreshMs = 8000,
   openSwarm = async () => new (await import('hyperswarm')).default() }) {
   const store = openStore(dataDir), { state } = store
   // Windows'ta soket dosyası yok; veri klasörüne özgü adlandırılmış kanal kullanılır
@@ -58,8 +62,8 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const shares = openShares({ store, dataDir, openSwarm, emit: e => bus.emit('event', e), changed: () => changed(), pump: t => pump(t), newThread: (...a) => newThread(...a) })
   state.settings.myName ||= os.userInfo().username
 
-  // Uygulama tur sürerken kapandıysa kilitli kalmasın
-  for (const t of state.threads) if (t.status === 'running' || t.status === 'waiting') {
+  // Uygulama tur sürerken kapandıysa kilitli kalmasın. Model seçimi bekleyen thread beklemeyi sürdürür
+  for (const t of state.threads) if (!t.routing && (t.status === 'running' || t.status === 'waiting')) {
     t.status = 'stopped'
     if (t.report === 'gemini') { delete t.report; const p = project(t.projectId); p.inbox = [...(p.inbox || []), { threadId: t.id, text: `[Thread raporu] "${t.title}" (${t.id}) S kapandığı için yarım kaldı.` }] }
   }
@@ -187,6 +191,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       if (t.auto === AUTO_TURNS + 1) add(t.id, { kind: 'note', text: `Koordinatör sen yazmadan ${AUTO_TURNS} tur çalıştı. Kotanı korumak için durdu; devam etmesi için bir şey yaz.` })
       return changed()
     }
+    if (t.route) return hold(t, { task: batch.map(m => m.text).join('\n\n').slice(0, 6000) })
     t.queue = []
     const before = store.items(t.id)
     for (const m of batch) add(t.id, m)
@@ -198,10 +203,68 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     catch (e) { live.delete(t.id); endTurn(t, e.message) }
   }
 
+  // ---- model seçimi ----
+  // Kararı Gemini uygulaması verir. Dışarıdan uyandırılamadığı için S'te yazılan mesaj, o soruyu alana dek bekler
+  async function options() {
+    const fresh = Promise.all(state.accounts.filter(a => a.provider !== 'api').flatMap(a => [
+      !(Date.now() - usageCache[a.id]?.at < STALE) && refreshUsage(a.id),
+      !models[a.id]?.some(m => m.efforts) && api.loadModels(a.id).catch(() => {}), // eski sürümün listesinde effort yok
+    ]))
+    await Promise.race([fresh, new Promise(r => setTimeout(r, refreshMs).unref())]) // Gemini araç çağrısını ~25 saniyede keser
+    return candidates(state.accounts, models, usageCache)
+  }
+  const choices = p => guide({ list: candidates(state.accounts, models, usageCache), load: workload(state.threads, store.items), rules: p.rules })
+  const label = o => `${o.account} · ${o.name}${o.effort ? `, effort ${{ low: 'düşük', medium: 'orta', high: 'yüksek', xhigh: 'çok yüksek', max: 'en yüksek' }[o.effort] || o.effort}` : ''}`
+
+  // Gemini'nin verdiği seçimi denetler; ikinci seçenek varsa kararı kullanıcı verir
+  async function choose({ alternative, ...first }) {
+    const list = await options()
+    const one = x => {
+      const a = state.accounts.find(a => a.id === x?.account), m = a?.provider === 'api' && models[a.id]?.find(m => m.id === x.model)
+      const c = m ? { accountId: a.id, account: a.name, model: m.id, name: m.name, efforts: m.efforts || [], used: null } : list.find(c => c.accountId === x?.account && c.model === x.model)
+      return c && { ...c, effort: c.efforts.includes(x.effort) ? x.effort : null, why: String(x.why || '').slice(0, 200) }
+    }
+    const a = one(first), b = one(alternative)
+    if (!a) fail(`Geçerli bir account ve model seç, limiti dolan modeller listede yoktur:\n${table(list)}`)
+    return b && (b.accountId !== a.accountId || b.model !== a.model || b.effort !== a.effort) ? [a, b] : [a]
+  }
+
+  function hold(t, routing) {
+    t.routing = routing; t.status = 'waiting'
+    if (routing.options && t.report === 'gemini') bus.emit('event', { type: 'notice', kind: 'permission', title: t.title })
+    changed()
+  }
+  async function settle(t, o) {
+    delete t.routing; delete t.route
+    t.status = 'idle'
+    if (o) await assign(t, o)
+    if (o) add(t.id, { kind: 'note', quiet: true, text: `Seçilen model: ${label(o)}. ${o.why}`.trim() })
+    changed(); pump(t)
+  }
+  const asks = p => state.threads.filter(t => t.projectId === p.id && t.routing?.task)
+  const asksText = p => asks(p).map(t => {
+    const size = store.items(t.id).reduce((n, i) => n + (i.text?.length || 0) + (i.output?.length || 0), 0)
+    return `Model seçimi bekliyor, choose_model ile yanıtla. thread_id: ${t.id}${t.role === 'coord' ? ' (koordinatör sohbeti: işi kendisi yapmaz, thread\'lere böler)' : ''}${size > 4000 ? ` (sohbet ${account(t.accountId).name} üzerinde, yaklaşık ${Math.round(size / 4)} token; başka modele geçmek bunu yeniden okutur)` : ''}\n<is>\n${t.routing.task}\n</is>`
+  }).join('\n\n')
+
+  // Bir limit yarılanmış, başka bir havuz belirgin boşsa: iş kaydırmayı düşünmesi için her yenilenme döneminde bir kez hatırlatılır
+  function hint(p) {
+    if (p.offer) return ''
+    const list = candidates(state.accounts, models, usageCache), done = state.settings.advised ??= {}
+    for (const a of state.accounts.filter(a => a.provider !== 'api')) {
+      const here = pool(a, null, usageCache[a.id]?.rows), until = Math.round((Date.parse(here.reset) || Date.now()) / 3_600_000)
+      if (!(here.used >= OFFER.used) || done[here.key] === until || !list.some(c => roomier(c, here))) continue
+      done[here.key] = until
+      return `\n\n---\n\n${a.name} limitinin %${here.used} kadarı gitti. Son 7 günde orada tekrarlayan ve limiti boş duran bir modelin aynı kalitede yapabileceği tek bir iş türü varsa offer_split (from_account=${a.id}) ile öner; yoksa bir şey yapma.\n\n${choices(p)}`
+    }
+    return ''
+  }
+  const roomier = (c, here) => c.pool !== here.key && c.used != null && c.used <= here.used - OFFER.gap
+
   // Bu hesabın görmediği geçmişi metin olarak aktarır
   function handoff(t, items) {
     const seen = items.findIndex(i => i.id === t.seen?.[t.accountId])
-    const missed = items.filter((i, k) => (k > seen || t.late?.includes(i.id)) && (NAMES[i.kind] || i.kind === 'tool'))
+    const missed = items.filter((i, k) => (k > seen || t.late?.includes(i.id)) && !i.quiet && (NAMES[i.kind] || i.kind === 'tool'))
     if (!missed.length) return ''
     const text = missed.map(i => i.kind === 'tool' ? `[Araç] ${i.name}: ${i.title}` : `[${NAMES[i.kind]}${i.who ? `, ${i.who}` : ''}] ${i.text}`).join('\n\n')
     let head = ''
@@ -214,22 +277,42 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     return `<onceki_konusma>\nBu konuşma başka bir ajanla${missed.some(i => i.who) ? ' ya da projenin ortağıyla' : ''} sürdü. Geçmiş bilgi olarak oku, kaldığı yerden devam et.\n${head}${text.slice(-HANDOFF)}\n</onceki_konusma>\n\n`
   }
 
-  function newThread(projectId, { title = 'Yeni thread', accountId, model, effort, role = 'thread', mode, ...rest } = {}) {
+  // Hesap değişince geçmiş bir sonraki mesajla aktarılır; thread'in kendisi değişmez
+  async function assign(t, { accountId, model, effort, mode }) {
+    const { id } = t
+    if (accountId && accountId !== t.accountId) {
+      if (t.status === 'running' || t.status === 'waiting') fail('Önce çalışan turu durdur.')
+      t.accountId = account(accountId).id; t.model = model || null; t.effort = fits(t.accountId, t.model, effort)
+      if (account(accountId).provider === 'api' && t.mode !== 'plan') t.mode = 'default'
+      live.get(id)?.session.close(); live.delete(id)
+      if (mode) t.mode = mode
+    } else {
+      if (model !== undefined && model !== t.model) { t.model = model; t.effort = fits(t.accountId, model, t.effort); if (model) await live.get(id)?.session.setModel(model) }
+      if (effort !== undefined) t.effort = fits(t.accountId, t.model, effort) // sonraki mesajla geçerli olur
+      if (mode && mode !== t.mode) { t.mode = mode; await live.get(id)?.session.setMode(mode) }
+    }
+    if (t.status === 'error') t.status = 'idle'
+  }
+
+  function newThread(projectId, { title = 'Yeni thread', accountId, model, effort, role = 'thread', mode, route, ...rest } = {}) {
     const coord = state.threads.find(t => t.id === project(projectId).coordId)
     const now = new Date().toISOString()
     const aid = account(accountId || coord?.accountId || state.accounts[0].id).id
     const t = { id: randomUUID(), projectId, title: String(title).slice(0, 80), role, accountId: aid,
       model: model || (aid === coord?.accountId ? coord.model : null), effort: null, mode: mode || coord?.mode || 'default', status: 'idle', createdAt: now, updatedAt: now, ...rest }
     t.effort = fits(aid, t.model, effort || coord?.effort)
+    if (route) t.route = 'ask'
     state.threads.push(t)
     return t
   }
 
   // ---- koordinatör araçları ----
   const tools = {
-    list_threads: p => JSON.stringify({
+    list_threads: (p, { account: only } = {}) => JSON.stringify({
       threads: state.threads.filter(t => t.projectId === p.id && t.role === 'thread' && !t.archived).map(t => ({ id: t.id, title: t.title, status: t.status, account: t.accountId, model: t.model })),
-      accounts: state.accounts.map(a => ({ id: a.id, name: a.name, models: (models[a.id] || []).map(m => m.efforts?.length && a.provider !== 'api' ? { id: m.id, efforts: m.efforts } : m.id), usage: usageCache[a.id]?.rows })) }),
+      // API hesaplarında yüzlerce model olabilir: hepsi her sorguda bağlama girmesin
+      ...(only ? { models: (models[account(only).id] || []).map(m => m.efforts?.length ? { id: m.id, efforts: m.efforts } : m.id) }
+        : { api_accounts: state.accounts.filter(a => a.provider === 'api').map(a => ({ id: a.id, name: a.name, models: `${models[a.id]?.length || 0} model; kullanıcı isterse account vererek listele` })) }) }) + (only ? '' : `\n\n${choices(p)}`),
     start_thread: (p, { title, brief, account: accountId, model, effort }) => {
       if (!brief) fail('brief gerekli')
       const t = newThread(p.id, { title, accountId, model, effort })
@@ -264,18 +347,39 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const byGemini = (p, id) => { const t = own(p, id); return t.gemini ? t : fail('Yalnızca Gemini\'nin başlattığı thread\'lere yazılabilir') }
   const working = p => state.threads.filter(t => t.projectId === p.id && t.report === 'gemini')
   const gemini = {
-    list_projects: () => JSON.stringify(state.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, instructions: p.instructions, memory: p.memory }))),
-    list_threads: a => tools.list_threads(project(a.project_id)),
-    start_thread: a => {
+    list_projects: () => JSON.stringify(state.projects.filter(p => !p.archived).map(p => ({ id: p.id, name: p.name, instructions: p.instructions, memory: p.memory, ...(asks(p).length && { waiting_for_model: asks(p).length }) }))),
+    async list_threads(a) { await options(); const p = project(a.project_id); return [tools.list_threads(p, a), asksText(p)].filter(Boolean).join('\n\n') },
+    async choose_model(a) {
+      const p = project(a.project_id), t = asks(p).find(t => t.id === a.thread_id) || fail('Bu thread model seçimi beklemiyor')
+      const mine = t.routing, picks = await choose(a)
+      if (t.routing !== mine) fail('Bu arada kullanıcı kendisi seçti')
+      if (picks.length > 1) { hold(t, { options: picks }); return 'İki seçenek kullanıcıya S\'te kart olarak gösterildi; kararı o verecek.' }
+      await settle(t, picks[0])
+      return 'Seçildi, iş başladı.'
+    },
+    async offer_split(a) {
+      const p = project(a.project_id), from = account(a.from_account), work = String(a.work || '').trim().slice(0, 60)
+      if (!work) fail('work gerekli')
+      if (p.offer) fail('Kullanıcının önünde zaten bir öneri var')
+      const [o] = await choose({ ...a, alternative: null }), here = pool(from, null, usageCache[from.id]?.rows)
+      if (!roomier(o, here)) fail('Bu modelin limiti yeterince boş değil; öneri gösterilmedi')
+      p.offer = { from: from.name, used: here.used, work, why: o.why, to: label(o), accountId: o.accountId, free: 100 - o.used }
+      changed()
+      return 'Kullanıcıya S\'te gösterildi; kararı o verecek.'
+    },
+    async start_thread(a) {
       const p = project(a.project_id)
       if (!a.brief) fail('brief gerekli')
       if (p.archived) fail('Bu proje arşivde')
       if (state.threads.filter(t => t.report === 'gemini').length >= GEMINI_THREADS) fail(`Aynı anda en fazla ${GEMINI_THREADS} thread çalışabilir. Önce wait_reports ile bekle.`)
-      const t = newThread(p.id, { title: a.title, accountId: a.account, model: a.model, effort: a.effort, mode: 'default', gemini: true })
+      const picks = await choose(a), [o] = picks
+      const t = newThread(p.id, { title: a.title, accountId: o.accountId, model: o.model, effort: o.effort, mode: 'default', gemini: true })
       t.report = 'gemini'; waits.delete(p.id)
       add(p.coordId, { kind: 'note', text: `Thread başladı: ${t.title}`, threadId: t.id })
+      if (picks.length > 1) hold(t, { options: picks })
+      else add(t.id, { kind: 'note', quiet: true, text: `Gemini'nin seçimi: ${label(o)}. ${o.why}`.trim() })
       queue(t, { kind: 'user', text: a.brief, from: 'gemini' })
-      return `Başladı. thread_id: ${t.id}. Raporu almak için wait_reports çağır.`
+      return `${picks.length > 1 ? 'Kullanıcı S\'te iki modelden birini seçince başlayacak' : 'Başladı'}. thread_id: ${t.id}. Raporu almak için wait_reports çağır.`
     },
     message_thread: a => {
       const p = project(a.project_id), t = byGemini(p, a.thread_id)
@@ -288,11 +392,13 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     stop_thread: a => { api.stop(byGemini(project(a.project_id), a.thread_id).id); return 'Durduruluyor.' },
     async wait_reports(a, gone) {
       const p = project(a.project_id), end = Date.now() + waitMs
-      while (!p.inbox?.length && working(p).length && Date.now() < end && !gone()) await new Promise(r => setTimeout(r, 100))
+      while (!p.inbox?.length && !asks(p).length && working(p).length && Date.now() < end && !gone()) await new Promise(r => setTimeout(r, 100))
       if (gone()) return '' // yanıt ulaşmayacak; rapor kutuda kalsın
       const box = p.inbox || [], left = working(p)
       const now = left.map(t => `- "${t.title}": ${t.status === 'waiting' ? 'kullanıcının S uygulamasında onay vermesini bekliyor' : 'çalışıyor'}`).join('\n')
-      if (box.length) { p.inbox = []; waits.delete(p.id); changed(); return box.map(r => r.text).join('\n\n---\n\n') + (left.length ? `\n\nSüren thread'ler:\n${now}\nOnlar için wait_reports'u yeniden çağır.` : '') }
+      if (box.length) { p.inbox = []; waits.delete(p.id); changed(); return box.map(r => r.text).join('\n\n---\n\n') + (left.length ? `\n\nSüren thread'ler:\n${now}\nOnlar için wait_reports'u yeniden çağır.` : '') + hint(p) }
+      if (asks(p).length) await options()
+      if (asks(p).length) return `${asksText(p)}\n\n${choices(p)}`
       if (!left.length) return 'Bekleyen rapor ve çalışan thread yok.'
       const n = (waits.get(p.id) || 0) + 1
       waits.set(p.id, n)
@@ -337,8 +443,8 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   // ---- kullanım ----
   async function refreshUsage(id) {
     const a = state.accounts.find(x => x.id === id)
-    if (!a || open.claude) return
-    try { usageCache[id] = { rows: await acc.usage(a, env, a.provider === 'api' && decrypt(secrets()[id])), at: Date.now() } }
+    if (!a || !readUsage) return
+    try { usageCache[id] = { rows: await readUsage(a, env, a.provider === 'api' && decrypt(secrets()[id])), at: Date.now() } }
     catch (e) { usageCache[id] = { ...usageCache[id], error: e.message.slice(0, 200) } }
     changed()
   }
@@ -419,16 +525,16 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const api = {
     state: snapshot,
     items: id => { const t = thread(id); if (t.unread) { t.unread = false; changed() } return store.items(id) },
-    createProject({ name, path: dir, instructions = '', accountId, model, effort }) {
+    createProject({ name, path: dir, instructions = '', accountId, model, effort, route }) {
       if (!name?.trim()) fail('Proje adı gerekli')
       if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail('Klasör bulunamadı')
       const p = { id: randomUUID(), name: name.trim(), path: dir, instructions, memory: [], createdAt: new Date().toISOString() }
       state.projects.push(p)
-      p.coordId = newThread(p.id, { title: 'Koordinatör', role: 'coord', accountId, model, effort }).id
+      p.coordId = newThread(p.id, { title: 'Koordinatör', role: 'coord', accountId, model, effort, route }).id
       changed()
       return p
     },
-    updateProject(id, { name, instructions, memory }) { Object.assign(project(id), Object.fromEntries(Object.entries({ name, instructions, memory }).filter(([, v]) => v !== undefined))); changed() },
+    updateProject(id, { name, instructions, memory, rules }) { Object.assign(project(id), Object.fromEntries(Object.entries({ name, instructions, memory, rules }).filter(([, v]) => v !== undefined))); changed() },
     // Yalnızca listeden kalkar: kayıtlar ve klasör yerinde durur
     archiveProject(id, archived = true) { project(id).archived = archived; if (archived) for (const t of state.threads) if (t.projectId === id) api.stop(t.id); changed() },
     // ---- ortak proje ----
@@ -458,26 +564,43 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     stop(id) {
       const t = thread(id)
       if (t.status !== 'running' && t.status !== 'waiting') return
+      if (t.routing) { // ajan henüz başlamadı: yazılan mesaj sohbette kalsın, sonraki mesajla aktarılsın
+        delete t.routing
+        const { seen } = t, batch = t.queue || []
+        t.queue = []
+        for (const m of batch) add(id, m)
+        t.stopping = true
+        endTurn(t)
+        t.seen = seen
+        return changed()
+      }
       t.stopping = true
       for (const p of pending.get(id) || []) live.get(id)?.session.answer(p.id, (p.options.find(o => o.kind === 'reject_once') || { id: 'deny' }).id)
       live.get(id)?.session.stop()
     },
     answer(id, reqId, optionId, answers) { live.get(id)?.session.answer(reqId, optionId, answers); clearPending(thread(id), reqId) },
-    // Hesap değişince geçmiş bir sonraki mesajla aktarılır; thread'in kendisi değişmez
-    async setAgent(id, { accountId, model, effort, mode }) {
+    async setAgent(id, { route, ...o }) {
       const t = thread(id)
-      if (accountId && accountId !== t.accountId) {
-        if (t.status === 'running' || t.status === 'waiting') fail('Önce çalışan turu durdur.')
-        t.accountId = account(accountId).id; t.model = model || null; t.effort = fits(t.accountId, t.model, effort)
-        if (account(accountId).provider === 'api' && t.mode !== 'plan') t.mode = 'default'
-        live.get(id)?.session.close(); live.delete(id)
-        if (mode) t.mode = mode
-      } else {
-        if (model !== undefined && model !== t.model) { t.model = model; t.effort = fits(t.accountId, model, t.effort); if (model) await live.get(id)?.session.setModel(model) }
-        if (effort !== undefined) t.effort = fits(t.accountId, t.model, effort) // sonraki mesajla geçerli olur
-        if (mode && mode !== t.mode) { t.mode = mode; await live.get(id)?.session.setMode(mode) }
+      if (route) { t.route = 'ask'; return changed() }
+      const chosen = o.accountId || o.model !== undefined || o.effort !== undefined, held = chosen && t.routing
+      if (held) { delete t.routing; t.status = 'idle' }
+      await assign(t, o)
+      if (chosen) delete t.route
+      changed()
+      if (held) pump(t)
+    },
+    // index yoksa seçim beklenmeden geçerli modelle gönderilir
+    chooseRoute(id, index) { const t = thread(id); if (t.routing) return settle(t, t.routing.options?.[index]) },
+    answerOffer(projectId, yes) {
+      const p = project(projectId), o = p.offer
+      if (!o) return
+      delete p.offer
+      if (yes) {
+        const text = `${o.work} → ${o.to}`
+        p.rules = [...(p.rules || []), { text }]
+        // Not, koordinatöre sonraki mesajla birlikte gider
+        add(p.coordId, { kind: 'note', text: `İş paylaşımı: ${text}. Bu tür işler başka bir işin içinde yapılmasın, ayrı thread olarak verilsin.` })
       }
-      if (t.status === 'error') t.status = 'idle'
       changed()
     },
     async addAccount({ provider, name, api: kind, key }) {
