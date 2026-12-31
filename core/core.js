@@ -80,33 +80,45 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   function session(t) {
     const cur = live.get(t.id)
     clearTimeout(cur?.timer)
-    if (cur?.accountId === t.accountId) return cur.session
+    // Effort değişince oturum aynı kimlikle yeni düzeyde sürdürülür
+    const effort = t.effort || null
+    if (cur?.accountId === t.accountId && cur.effort === effort) return cur.session
     cur?.session.close()
-    const a = account(t.accountId), box = { accountId: a.id }
+    const a = account(t.accountId), box = { accountId: a.id, effort }
     const native = t.native?.[a.id]
     live.set(t.id, box)
     return box.session = connect(a, {
-      cwd: project(t.projectId).path, model: t.model, mode: t.mode, system: system(t),
+      cwd: project(t.projectId).path, model: t.model, effort: effort || modelOf(a.id, t.model)?.def || (a.provider === 'api' ? 'default' : null), // sürdürülen oturumda eski düzey takılı kalmasın
+      mode: t.mode, system: system(t),
       sessionId: native?.id, fork: native?.fork,
       mcp: { command: node, args: [path.join(import.meta.dirname, 'mcp-bridge.js'), sock, t.id, t.role], env: nodeEnv },
       onEvent: e => live.get(t.id) === box && onAgent(t, a, e),
     })
   }
 
+  const modelOf = (aid, id) => models[aid]?.find(m => id ? m.id === id : m.id === 'default' || m.current)
+  const fits = (aid, model, effort) => effort && modelOf(aid, model)?.efforts?.includes(effort) ? effort : null
+  // Süren oturumun listesinde effort bilgisi eksik olabilir; bilineni koru
+  function learn(aid, list) { const old = new Map(models[aid]?.map(m => [m.id, m])); if (list.length) models[aid] = list.map(m => ({ ...old.get(m.id), ...m })) }
+
+  const opencodeEnv = a => {
+    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [acc.API[a.api].id || a.api], share: 'disabled', autoupdate: false, agent: { title: { disable: true } } }) }
+    e[acc.API[a.api].env] = decrypt(secrets()[a.id])
+    return e
+  }
+
   function connect(a, opts) {
     const o = { env, account: a, ...opts }
     if (a.provider === 'claude') return (open.claude || openClaude)(o)
     if (a.provider === 'agy') return (open.acp || openAcp)({ ...o, bin: 'agy', args: ['acp', ...acc.agyArgs(a)], modes: AGY_MODES })
-    const e = { ...env, XDG_DATA_HOME: a.dir, XDG_CONFIG_HOME: a.dir, XDG_STATE_HOME: a.dir, OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission: { edit: 'ask', bash: 'ask', external_directory: 'ask' }, enabled_providers: [acc.API[a.api].id || a.api], share: 'disabled', autoupdate: false, agent: { title: { disable: true } } }) }
-    e[acc.API[a.api].env] = decrypt(secrets()[a.id])
-    return (open.acp || openAcp)({ ...o, env: e, bin: opencode, args: ['acp'], modes: { default: 'build', plan: 'plan' } })
+    return (open.acp || openAcp)({ ...o, env: opencodeEnv(a), bin: opencode, args: ['acp'], modes: { default: 'build', plan: 'plan' } })
   }
 
   function onAgent(t, a, e) {
     if (e.type === 'delta') { if (t.status !== 'running' && t.status !== 'waiting') { t.status = 'running'; changed() } shares.onDelta(t.id, e); return bus.emit('event', { ...e, threadId: t.id }) }
     if (e.type === 'item') { add(t.id, { ...e.item, by: a.name, brand: a.api || a.provider, model: t.model }); return }
     if (e.type === 'session') { t.native = { ...t.native, [a.id]: { id: e.sessionId } }; return changed() }
-    if (e.type === 'models') { if (e.models.length) models[a.id] = e.models; return changed() }
+    if (e.type === 'models') { learn(a.id, e.models); return changed() }
     if (e.type === 'permission') {
       // Kendi koordinatör araçlarımız için sorma
       const own = (/^(mcp__)?s_+(list_threads|start_thread|suggest_threads|message_thread|read_thread|stop_thread|remember)$/.test(e.tool)
@@ -202,12 +214,13 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     return `<onceki_konusma>\nBu konuşma başka bir ajanla${missed.some(i => i.who) ? ' ya da projenin ortağıyla' : ''} sürdü. Geçmiş bilgi olarak oku, kaldığı yerden devam et.\n${head}${text.slice(-HANDOFF)}\n</onceki_konusma>\n\n`
   }
 
-  function newThread(projectId, { title = 'Yeni thread', accountId, model, role = 'thread', mode, ...rest } = {}) {
+  function newThread(projectId, { title = 'Yeni thread', accountId, model, effort, role = 'thread', mode, ...rest } = {}) {
     const coord = state.threads.find(t => t.id === project(projectId).coordId)
     const now = new Date().toISOString()
     const aid = account(accountId || coord?.accountId || state.accounts[0].id).id
     const t = { id: randomUUID(), projectId, title: String(title).slice(0, 80), role, accountId: aid,
-      model: model || (aid === coord?.accountId ? coord.model : null), mode: mode || coord?.mode || 'default', status: 'idle', createdAt: now, updatedAt: now, ...rest }
+      model: model || (aid === coord?.accountId ? coord.model : null), effort: null, mode: mode || coord?.mode || 'default', status: 'idle', createdAt: now, updatedAt: now, ...rest }
+    t.effort = fits(aid, t.model, effort || coord?.effort)
     state.threads.push(t)
     return t
   }
@@ -216,10 +229,10 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const tools = {
     list_threads: p => JSON.stringify({
       threads: state.threads.filter(t => t.projectId === p.id && t.role === 'thread' && !t.archived).map(t => ({ id: t.id, title: t.title, status: t.status, account: t.accountId, model: t.model })),
-      accounts: state.accounts.map(a => ({ id: a.id, name: a.name, models: (models[a.id] || []).map(m => m.id), usage: usageCache[a.id]?.rows })) }),
-    start_thread: (p, { title, brief, account: accountId, model }) => {
+      accounts: state.accounts.map(a => ({ id: a.id, name: a.name, models: (models[a.id] || []).map(m => m.efforts?.length && a.provider !== 'api' ? { id: m.id, efforts: m.efforts } : m.id), usage: usageCache[a.id]?.rows })) }),
+    start_thread: (p, { title, brief, account: accountId, model, effort }) => {
       if (!brief) fail('brief gerekli')
-      const t = newThread(p.id, { title, accountId, model })
+      const t = newThread(p.id, { title, accountId, model, effort })
       t.report = true
       add(p.coordId, { kind: 'note', text: `Thread başladı: ${t.title}`, threadId: t.id })
       queue(t, { kind: 'user', text: brief, from: 'coord' })
@@ -258,7 +271,7 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       if (!a.brief) fail('brief gerekli')
       if (p.archived) fail('Bu proje arşivde')
       if (state.threads.filter(t => t.report === 'gemini').length >= GEMINI_THREADS) fail(`Aynı anda en fazla ${GEMINI_THREADS} thread çalışabilir. Önce wait_reports ile bekle.`)
-      const t = newThread(p.id, { title: a.title, accountId: a.account, model: a.model, mode: 'default', gemini: true })
+      const t = newThread(p.id, { title: a.title, accountId: a.account, model: a.model, effort: a.effort, mode: 'default', gemini: true })
       t.report = 'gemini'; waits.delete(p.id)
       add(p.coordId, { kind: 'note', text: `Thread başladı: ${t.title}`, threadId: t.id })
       queue(t, { kind: 'user', text: a.brief, from: 'gemini' })
@@ -406,12 +419,12 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
   const api = {
     state: snapshot,
     items: id => { const t = thread(id); if (t.unread) { t.unread = false; changed() } return store.items(id) },
-    createProject({ name, path: dir, instructions = '', accountId, model }) {
+    createProject({ name, path: dir, instructions = '', accountId, model, effort }) {
       if (!name?.trim()) fail('Proje adı gerekli')
       if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) fail('Klasör bulunamadı')
       const p = { id: randomUUID(), name: name.trim(), path: dir, instructions, memory: [], createdAt: new Date().toISOString() }
       state.projects.push(p)
-      p.coordId = newThread(p.id, { title: 'Koordinatör', role: 'coord', accountId, model }).id
+      p.coordId = newThread(p.id, { title: 'Koordinatör', role: 'coord', accountId, model, effort }).id
       changed()
       return p
     },
@@ -451,16 +464,17 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
     },
     answer(id, reqId, optionId, answers) { live.get(id)?.session.answer(reqId, optionId, answers); clearPending(thread(id), reqId) },
     // Hesap değişince geçmiş bir sonraki mesajla aktarılır; thread'in kendisi değişmez
-    async setAgent(id, { accountId, model, mode }) {
+    async setAgent(id, { accountId, model, effort, mode }) {
       const t = thread(id)
       if (accountId && accountId !== t.accountId) {
         if (t.status === 'running' || t.status === 'waiting') fail('Önce çalışan turu durdur.')
-        t.accountId = account(accountId).id; t.model = model || null
+        t.accountId = account(accountId).id; t.model = model || null; t.effort = fits(t.accountId, t.model, effort)
         if (account(accountId).provider === 'api' && t.mode !== 'plan') t.mode = 'default'
         live.get(id)?.session.close(); live.delete(id)
         if (mode) t.mode = mode
       } else {
-        if (model !== undefined && model !== t.model) { t.model = model; if (model) await live.get(id)?.session.setModel(model) }
+        if (model !== undefined && model !== t.model) { t.model = model; t.effort = fits(t.accountId, model, t.effort); if (model) await live.get(id)?.session.setModel(model) }
+        if (effort !== undefined) t.effort = fits(t.accountId, t.model, effort) // sonraki mesajla geçerli olur
         if (mode && mode !== t.mode) { t.mode = mode; await live.get(id)?.session.setMode(mode) }
       }
       if (t.status === 'error') t.status = 'idle'
@@ -512,8 +526,16 @@ export function createCore({ dataDir, home, env = process.env, node = process.ex
       return new Promise((resolve, reject) => {
         const done = (f, v) => { clearTimeout(timer); s.close(); f(v) }
         const timer = setTimeout(() => done(reject, new Error('Model listesi alınamadı.')), 40_000)
-        const s = connect(account(id), { cwd: dataDir, onEvent: e => {
-          if (e.type === 'models') { if (e.models.length) models[id] = e.models; changed(); done(resolve) }
+        const s = connect(account(id), { cwd: dataDir, onEvent: async e => {
+          if (e.type === 'models') {
+            const a = account(id)
+            learn(id, e.models)
+            if (a.provider === 'api' && !open.acp) {
+              const by = await acc.modelEfforts(opencode, opencodeEnv(a), models[id].map(m => m.id)).catch(x => { console.error('Effort listesi:', x.message); return {} })
+              for (const m of models[id] || []) if (by[m.id]) m.efforts = by[m.id]
+            }
+            changed(); done(resolve)
+          }
           if (e.type === 'exit') done(reject, new Error(e.error || 'Model listesi alınamadı.'))
         } })
       })

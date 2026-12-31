@@ -10,10 +10,11 @@ export function claudeEnv(env, account) {
   return e
 }
 
-export function openClaude({ bin = 'claude', env, account, cwd, model, mode, sessionId, fork, system, mcp, onEvent }) {
+export function openClaude({ bin = 'claude', env, account, cwd, model, effort, mode, sessionId, fork, system, mcp, onEvent }) {
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio', '--permission-mode', !mode || mode === 'default' ? 'manual' : mode]
   if (model) args.push('--model', model)
+  if (effort) args.push('--effort', effort)
   if (sessionId) args.push('--resume', sessionId)
   if (fork) args.push('--fork-session')
   if (system) args.push('--append-system-prompt', system)
@@ -81,7 +82,7 @@ export function openClaude({ bin = 'claude', env, account, cwd, model, mode, ses
   }
 
   const ready = control({ subtype: 'initialize' }).then(r =>
-    onEvent({ type: 'models', models: (r.models || []).map(m => ({ id: m.value, name: m.displayName || m.value })) }))
+    onEvent({ type: 'models', models: (r.models || []).map(m => ({ id: m.value, name: m.displayName || m.value, efforts: m.supportedEffortLevels || [] })) }))
   ready.catch(() => {})
 
   return {

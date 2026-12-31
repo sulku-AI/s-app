@@ -2,7 +2,7 @@ import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, us
 import { Marked } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/common'
-import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, ChevronRight, CircleAlert, CornerDownRight, Gauge, Hand, Lightbulb, Play, Square, Zap, ClipboardList, PencilLine } from 'lucide-react'
 import { Detail, Logo, Menu, brand, describe, kindInfo, summarize } from './kit.jsx'
 
 export const MODES = {
@@ -92,6 +92,7 @@ function Permission({ p, thread, app }) {
     <div className="row end">{[...p.options].reverse().map(o => <button key={o.id} className={o.id === 'allow' || o.kind === 'allow_once' ? 'primary' : ''} onClick={() => app.call('answer', thread.id, p.id, o.id)}>{o.name}</button>)}</div></div>
 }
 
+const EFFORTS = { none: 'Kapalı', minimal: 'En az', low: 'Düşük', medium: 'Orta', high: 'Yüksek', xhigh: 'Çok yüksek', max: 'En yüksek' }
 const fresh = new Set()
 export function AgentPicker({ app, value, onChange }) {
   const { accounts, models, usage } = app.state, list = models[value.accountId], acc = accounts.find(a => a.id === value.accountId)
@@ -99,12 +100,16 @@ export function AgentPicker({ app, value, onChange }) {
   // Liste her açılışta bir kez tazelenir: CLI güncellenince yeni modeller görünsün
   const load = async id => { if (fresh.has(id) || loading) return; fresh.add(id); setLoading(true); if (await app.call('loadModels', id) === false) fresh.delete(id); setLoading(false) }
   const left = a => { const m = Math.max(...(usage[a.id]?.rows || []).filter(r => r.used != null && !r.text && !r.label.startsWith('Claude/GPT')).map(r => r.used)); return Number.isFinite(m) ? `%${100 - m} kaldı` : '' }
+  const cur = list?.find(m => value.model ? m.id === value.model : m.id === 'default' || m.current)
+  // Eski sürümün kaydettiği listede effort bilgisi yok: bir kez tazele
+  useEffect(() => { if (list && !list.some(m => m.efforts)) load(value.accountId) }, [value.accountId])
   const name = list?.find(m => m.id === value.model)?.name || value.model || 'Varsayılan'
-  return <Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<><Logo kind={brand(acc)} size={15} /><span className="cut">{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></span><ChevronDown size={14} /></>}>{close => <>
-    <h5>Hesap</h5>{accounts.map(a => <button type="button" key={a.id} aria-pressed={a.id === value.accountId} onClick={() => { if (a.id !== value.accountId) { onChange({ accountId: a.id, model: null }); load(a.id) } }}><Logo kind={brand(a)} /><span className="grow cut">{a.name}</span><small>{left(a)}</small>{a.id === value.accountId && <Check size={15} />}</button>)}
+  return <><Menu title="Hesap ve model" onOpen={() => load(value.accountId)} label={<><Logo kind={brand(acc)} size={15} /><span className="cut">{acc?.name || 'Hesap seç'} <span className="dim">{name.replace(/ \(recommended\)/i, '')}</span></span><ChevronDown size={14} /></>}>{close => <>
+    <h5>Hesap</h5>{accounts.map(a => <button type="button" key={a.id} aria-pressed={a.id === value.accountId} onClick={() => { if (a.id !== value.accountId) { onChange({ accountId: a.id, model: null, effort: null }); load(a.id) } }}><Logo kind={brand(a)} /><span className="grow cut">{a.name}</span><small>{left(a)}</small>{a.id === value.accountId && <Check size={15} />}</button>)}
     <h5>Model</h5>{list?.length > 14 && <input className="text" type="search" placeholder="Model ara" aria-label="Model ara" value={q} onChange={e => setQ(e.target.value)} />}
-    <div className="models">{[{ id: null, name: 'Varsayılan' }, ...(list || [])].filter(m => m.id !== 'default' && (!q || m.name.toLowerCase().includes(q.toLowerCase()))).map(m => <button type="button" key={m.id} aria-pressed={m.id === (value.model || null)} onClick={() => { onChange({ model: m.id }); close() }}><span className="grow cut">{m.name}</span>{m.id === (value.model || null) && <Check size={15} />}</button>)}
+    <div className="models">{[{ id: null, name: 'Varsayılan' }, ...(list || [])].filter(m => m.id !== 'default' && (!q || m.name.toLowerCase().includes(q.toLowerCase()))).map(m => <button type="button" key={m.id} aria-pressed={m.id === (value.model || null)} onClick={() => { onChange({ model: m.id, ...(!m.efforts?.includes(value.effort) && { effort: null }) }); close() }}><span className="grow cut">{m.name}</span>{m.id === (value.model || null) && <Check size={15} />}</button>)}
       {loading && !list && <p className="dim">Modeller yükleniyor…</p>}</div></>}</Menu>
+    {cur?.efforts?.length > 0 && <Menu className="effort" title="Effort: modelin ne kadar düşüneceği" label={<><Gauge size={15} /><span>{EFFORTS[value.effort] || value.effort || 'Effort'}</span><ChevronDown size={14} /></>}>{close => <><h5>Effort</h5>{[null, ...cur.efforts].map(e => <button type="button" key={e} aria-pressed={e === (value.effort || null)} onClick={() => { onChange({ effort: e }); close() }}><span className="grow">{e ? EFFORTS[e] || e : 'Varsayılan'}{!e && cur.def && <small>{EFFORTS[cur.def] || cur.def}</small>}</span>{e === (value.effort || null) && <Check size={15} />}</button>)}<p className="dim">Yüksek düzey daha çok düşünür, limiti daha hızlı harcar.</p></>}</Menu>}</>
 }
 
 const drafts = new Map()

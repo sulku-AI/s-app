@@ -1,10 +1,13 @@
 import { jsonProcess } from './proc.js'
 import { LIMIT } from './claude.js'
 
+const LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
 // Agent Client Protocol: `agy acp` ve `opencode acp` aynı dili konuşur
-export function openAcp({ bin, args, env, cwd, model, mode, sessionId, system, mcp, modes, onEvent }) {
+export function openAcp({ bin, args, env, cwd, model, effort, mode, sessionId, system, mcp, modes, onEvent }) {
   const calls = new Map(), pending = new Map(), tools = new Map()
-  let n = 0, sid = sessionId, buf = null, first = !sessionId, muted = true
+  let n = 0, sid = sessionId, buf = null, first = !sessionId, muted = true, config
+  const option = category => config?.find(c => c.category === category)
 
   const rpc = (method, params) => new Promise((resolve, reject) => {
     const id = ++n
@@ -63,9 +66,13 @@ export function openAcp({ bin, args, env, cwd, model, mode, sessionId, system, m
     else { r = await rpc('session/new', base); sid = r.sessionId }
     onEvent({ type: 'session', sessionId: sid })
     const list = r?.models?.availableModels
-    const opt = r?.configOptions?.find(c => c.category === 'model')
-    onEvent({ type: 'models', models: list ? list.map(m => ({ id: m.modelId, name: m.name })) : (opt?.options || []).flatMap(x => x.options || [x]).map(x => ({ id: x.value, name: x.name })) })
+    config = r?.configOptions
+    const opt = option('model'), level = option('thought_level')
+    // agy her düzeyi ayrı model olarak da sayar (gemini-4-neon-low): düzeyleri oradan öğren, listede modeli bir kez göster
+    const efforts = v => list && level ? { efforts: LEVELS.filter(e => list.some(m => m.modelId === `${v}-${e}`)), ...(!sessionId && { def: level.currentValue }) } : {}
+    onEvent({ type: 'models', models: list && !level ? list.map(m => ({ id: m.modelId, name: m.name })) : (opt?.options || []).flatMap(x => x.options || [x]).map(x => ({ id: x.value, name: x.name, ...efforts(x.value), ...(!sessionId && x.value === opt.currentValue && { current: true }) })) })
     if (model) await setModel(model)
+    if (effort) await setEffort(effort)
     if (mode && mode !== 'default') await setMode(mode).catch(() => {})
     muted = false
   })()
@@ -73,8 +80,14 @@ export function openAcp({ bin, args, env, cwd, model, mode, sessionId, system, m
 
   // Eski/yeni ACP sürümleri farklı ad kullanıyor
   async function setModel(modelId) {
-    try { await rpc('session/set_model', { sessionId: sid, modelId }) }
-    catch { await rpc('session/set_config_option', { sessionId: sid, configId: 'model', value: modelId }) }
+    const opt = option('model')
+    if (opt) config = (await rpc('session/set_config_option', { sessionId: sid, configId: opt.id, value: modelId }))?.configOptions || config
+    else await rpc('session/set_model', { sessionId: sid, modelId })
+  }
+  // Düzey listesi modele göre değişir; modelin sunmadığı düzey istenmez
+  async function setEffort(value) {
+    const opt = option('thought_level')
+    if (opt?.options.some(o => o.value === value)) await rpc('session/set_config_option', { sessionId: sid, configId: opt.id, value })
   }
   const setMode = m => rpc('session/set_mode', { sessionId: sid, modeId: modes[m] || modes.default })
 

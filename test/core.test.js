@@ -202,3 +202,22 @@ test('proje klasöründe başka uygulamada yazılanlar kendiliğinden gelir', as
   assert.equal((await core.call('items', c.id)).length, 1)
   core.close()
 })
+
+test('effort yalnızca destekleyen modelde geçer, değişince oturum aynı kimlikle yeni düzeyde sürer', async () => {
+  const { dir, core, agents, state } = setup()
+  const p = await core.call('createProject', { name: 'A', path: dir }), id = p.coordId, th = async () => (await state()).threads.find(t => t.id === id)
+  await core.call('send', id, 'bir')
+  agents[0].emit({ type: 'models', models: [{ id: 'default', name: 'V', efforts: ['low', 'high'] }, { id: 'opus', name: 'O', efforts: ['low', 'high', 'max'] }, { id: 'eski', name: 'E', efforts: [] }] })
+  agents[0].emit({ type: 'session', sessionId: 'S1' })
+  await core.call('setAgent', id, { effort: 'low' }) // tur sürerken: kesmez
+  assert.equal(agents[0].closed, false)
+  agents[0].finish('ok'); await core.call('send', id, 'iki')
+  assert.equal(agents[0].closed, true); assert.equal(agents[1].o.effort, 'low'); assert.equal(agents[1].o.sessionId, 'S1'); assert.equal(agents[1].sent[0], 'iki')
+  agents[1].finish('ok'); await core.call('send', id, 'üç'); assert.equal(agents.length, 2)
+  agents[1].finish('ok'); await core.call('setAgent', id, { effort: 'max' }); assert.equal((await th()).effort, null)
+  await core.call('setAgent', id, { model: 'opus' }); await core.call('setAgent', id, { effort: 'max' }); assert.equal((await th()).effort, 'max')
+  assert.equal((await core.call('createThread', p.id)).effort, 'max') // koordinatörden geçer
+  assert.equal((await core.call('createThread', p.id, { model: 'eski' })).effort, null)
+  await core.call('setAgent', id, { model: 'eski' }); assert.equal((await th()).effort, null)
+  core.close()
+})

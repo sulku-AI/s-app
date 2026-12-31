@@ -18,7 +18,7 @@ const GEMINI = [
   ro(tool('list_threads', 'Projedeki thread\'leri, durumlarını, kullanılabilir hesap ve modelleri, kalan limitleri listeler.', pid, ['project_id'])),
   tool('start_thread', 'Projede bir kod ajanı başlatır ve görevi verir. Hemen döner. Ardından raporu almak için wait_reports çağır.', {
     ...pid, title: str('60 karakterden kısa başlık'), brief: str('Kendi başına yeterli görev tanımı: ne yapılacak, hangi dosyalar, bitmiş hali nasıl görünür'),
-    account: str('İsteğe bağlı hesap kimliği (list_threads verir)'), model: str('İsteğe bağlı model kimliği') }, ['project_id', 'title', 'brief']),
+    account: str('İsteğe bağlı hesap kimliği (list_threads verir)'), model: str('İsteğe bağlı model kimliği'), effort: str('İsteğe bağlı düşünme düzeyi; modelin efforts listesinden biri') }, ['project_id', 'title', 'brief']),
   ro(tool('wait_reports', 'Başlattığın thread\'lerin raporunu bekler ve getirir. En fazla 20 saniye bekler; "henüz bitmedi" derse hemen yeniden çağır.', pid, ['project_id'])),
   tool('message_thread', 'Başlattığın bir thread\'e devam mesajı gönderir. Ardından wait_reports çağır.', { ...pid, ...tid, message: str('Mesaj') }, ['project_id', 'thread_id', 'message']),
   ro(tool('read_thread', 'Bir thread\'in son mesajlarını okur.', { ...pid, ...tid }, ['project_id', 'thread_id'])),
@@ -28,7 +28,7 @@ const TOOLS = role === 'gemini' ? GEMINI : role !== 'coord' ? [remember] : [
   tool('list_threads', 'Projedeki thread\'leri, durumlarını, hesaplarını ve kullanılabilir hesap/modelleri listeler.'),
   tool('start_thread', 'Yeni bir thread başlatır ve görevi verir. Hemen döner; thread bitince raporu sana mesaj olarak gelir.', {
     title: str('60 karakterden kısa başlık'), brief: str('Kendi başına yeterli görev tanımı: ne yapılacak, hangi dosyalar, bitmiş hali nasıl görünür'),
-    account: str('İsteğe bağlı hesap kimliği (list_threads verir)'), model: str('İsteğe bağlı model kimliği') }, ['title', 'brief']),
+    account: str('İsteğe bağlı hesap kimliği (list_threads verir)'), model: str('İsteğe bağlı model kimliği'), effort: str('İsteğe bağlı düşünme düzeyi; modelin efforts listesinden biri') }, ['title', 'brief']),
   tool('suggest_threads', 'Kullanıcı onaylamadan başlatılmaması gereken işleri öneri olarak gösterir. Kullanıcı istediğini tek tıkla başlatır.', {
     threads: { type: 'array', items: { type: 'object', properties: { title: str('Kısa başlık'), brief: str('Kendi başına yeterli görev tanımı') }, required: ['title', 'brief'] } } }, ['threads']),
   tool('message_thread', 'Var olan bir thread\'e mesaj gönderir. Çalışıyorsa sıraya girer.', { thread_id: str('Thread kimliği'), message: str('Mesaj') }, ['thread_id', 'message']),

@@ -17,6 +17,17 @@ export const API = {
 }
 export const agyArgs = a => a.dir ? ['--gemini-dir', a.dir] : []
 
+// opencode, modellerin effort düzeylerini yalnızca bu komutla topluca verir: "sağlayıcı/model" satırı, ardından JSON
+export async function modelEfforts(bin, env, ids) {
+  const read = async (...x) => parseEfforts((await run(bin, ['models', '--verbose', ...x], { env, maxBuffer: 256 * 1024 * 1024, timeout: 40_000 })).stdout)
+  const by = await read()
+  return ids.every(id => by[id]) ? by : read('--refresh') // yeni hesapta katalog henüz inmemiş olabilir
+}
+export const parseEfforts = text => Object.fromEntries(text.split(/^(?=\S+\/\S+\r?\n\{)/m).flatMap(b => {
+  const i = b.indexOf('\n')
+  try { return [[b.slice(0, i).trim(), Object.keys(JSON.parse(b.slice(i)).variants || {}).filter(e => e !== 'default')]] } catch { return [] }
+}))
+
 export async function identity(a, env) {
   if (a.provider === 'claude') {
     const { stdout } = await run('claude', ['auth', 'status'], { env: claudeEnv(env, a) }).catch(e => ({ stdout: e.stdout || '{}' }))

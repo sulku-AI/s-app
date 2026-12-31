@@ -34,3 +34,9 @@ test('OpenRouter ücretsiz günlük hakkı ve harcamayı gösterir', async t => 
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data: { usage: 0.5, limit: null, free_model_daily_requests: { used: 5, limit: 50 } } }))
   assert.deepEqual((await usage({ provider: 'api', api: 'openrouter' }, {}, 'k')).map(r => [r.short, r.used, r.text]), [['Gün', 10, '5/50'], ['$', undefined, '0.50']])
 })
+
+test('opencode model dökümünden effort düzeyleri okunur', async () => {
+  const { parseEfforts } = await import('../core/accounts.js')
+  const m = (id, v) => `x/${id}\n${JSON.stringify({ id, url: 'http://a/b', variants: v }, null, 2)}\n`
+  assert.deepEqual(parseEfforts('uyarı satırı\n' + m('a/b', { default: {}, low: {}, high: {} }) + m('c', {})), { 'x/a/b': ['low', 'high'], 'x/c': [] })
+})
